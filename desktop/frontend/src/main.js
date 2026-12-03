@@ -8,7 +8,7 @@ import './style.css';
 // install ever shows, so the app's own footprint grows by the whole set
 // (~2.4MB) once, not per flag shown.
 import 'flag-icons/css/flag-icons.min.css';
-import { Connect, Disconnect, Status, ReadLog, ListConfigs, AddConfig, UpdateConfig, DeleteConfig, SetConfigGeo, SetConfigPlace, ClearConfigCountry, Ping, ListResources, AddResource, DeleteResource, ApplyUpdate, GetLanguage, SetLanguage, Version, LookupCountry, GetAppearance, SetAppearance, GetBetaUpdates, SetBetaUpdates, ReadFullLog, GetRoutingState, SetSmartEnabled, SetSmartSites, SetSmartConfigs, SetAutoEnabled, SetAutoConfigs, SetSmartApps, ListRunningApps, PickAppExe, GetAdBlock, SetAdBlock, GetDomesticBypass, SetDomesticBypass, GetRelays, SetRelayEnabled, SelectRelay, AddRelay, UpdateRelay, DeleteRelay, SetRelayGeo, PingRelay, GetKeepAlive, SetKeepAlive, ReconnectActive, RoutingHealth, PopularResources, GetBrowserBridge, SetBrowserBridgeEnabled, RevokeBrowserClients, AnswerBrowserPairing, ProvisionServer, CancelProvision, ForgetServerKey } from '../wailsjs/go/main/App';
+import { Connect, Disconnect, Status, ReadLog, ListConfigs, AddConfig, UpdateConfig, DeleteConfig, SetConfigGeo, SetConfigPlace, ClearConfigCountry, Ping, ListResources, AddResource, DeleteResource, ApplyUpdate, GetLanguage, SetLanguage, Version, LookupCountry, GetAppearance, SetAppearance, GetBetaUpdates, SetBetaUpdates, ReadFullLog, GetRoutingState, SetSmartEnabled, SetSmartSites, SetSmartConfigs, SetAutoEnabled, SetAutoConfigs, SetSmartApps, ListRunningApps, PickAppExe, GetAdBlock, SetAdBlock, GetDomesticBypass, SetDomesticBypass, GetSplitEntry, SetSplitEntry, GetRelays, SetRelayEnabled, SelectRelay, AddRelay, UpdateRelay, DeleteRelay, SetRelayGeo, PingRelay, GetKeepAlive, SetKeepAlive, ReconnectActive, RoutingHealth, PopularResources, GetBrowserBridge, SetBrowserBridgeEnabled, RevokeBrowserClients, AnswerBrowserPairing, ProvisionServer, CancelProvision, ForgetServerKey } from '../wailsjs/go/main/App';
 import { t, getLang, setLang, applyStaticTranslations } from './i18n.js';
 import { BACKGROUNDS, initBackground, initMiniBackground } from './background.js';
 import { PALETTES } from './palettes.js';
@@ -577,6 +577,7 @@ async function refreshStatus() {
   renderSitesApplyRow();
   refreshModeAvailability();
   renderKeepAlive();
+  renderSplitEntry();
 }
 
 async function reloadConfigs() {
@@ -1752,6 +1753,36 @@ document.getElementById('domestic-toggle').addEventListener('click', async () =>
   renderDomestic();
   await SetDomesticBypass(domestic.enabled);
   diag(Cat.UI, 'domesticBypass', { enabled: domestic.enabled });
+});
+
+// --- "Разделять вход и выход" ---------------------------------------------
+
+let splitEntry = { enabled: true, supported: false };
+
+function renderSplitEntry() {
+  document.getElementById('split-entry-tile').classList.toggle('hidden', !splitEntry.supported);
+  document.getElementById('split-entry-toggle').classList.toggle('active', splitEntry.enabled);
+  const entry = currentStatus && currentStatus.connected ? currentStatus.entry : '';
+  document.getElementById('split-entry-status').textContent = entry
+    ? t('split_entry_via').replace('%s', entry)
+    : t('split_entry_hint');
+}
+
+(async () => {
+  try {
+    const parsed = JSON.parse(await GetSplitEntry());
+    splitEntry = { enabled: !!parsed.enabled, supported: !!parsed.supported };
+  } catch (e) {
+    splitEntry = { enabled: true, supported: false };
+  }
+  renderSplitEntry();
+})();
+
+document.getElementById('split-entry-toggle').addEventListener('click', async () => {
+  splitEntry.enabled = !splitEntry.enabled;
+  renderSplitEntry();
+  await SetSplitEntry(splitEntry.enabled);
+  diag(Cat.UI, 'splitEntry', { enabled: splitEntry.enabled });
 });
 
 // --- "Поддерживать соединение" -------------------------------------------

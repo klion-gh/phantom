@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"phantom/internal/chain"
 	"phantom/internal/geoip"
 	"phantom/internal/relaypath"
 	"phantom/internal/routing"
@@ -31,6 +32,7 @@ type App struct {
 	mu             sync.Mutex
 	tunnel         activeTunnel
 	activeConfigID string
+	entryDomain    string // entry server when entry and exit are split (internal/chain)
 	// The config the user wants connected: set when any connect starts,
 	// cleared only by a disconnect. Unlike activeConfigID it survives a
 	// connect that failed - which is exactly when "Поддерживать соединение"
@@ -186,6 +188,7 @@ func (a *App) Connect(configID string, configYAML string) string {
 		a.tunnel.Stop()
 		a.tunnel = nil
 		a.activeConfigID = ""
+		a.entryDomain = ""
 	}
 	a.mu.Unlock()
 
@@ -203,6 +206,24 @@ func (a *App) Connect(configID string, configYAML string) string {
 	paths := relaypath.Order(directYAML, withRelaySetting(directYAML))
 	var tun activeTunnel
 	var err error
+	entryDomain := ""
+	// Entry and exit split (internal/chain): this config is the exit, one
+	// of the others the entry. Failing that, directly - the address sites
+	// see is this config's either way.
+	if entries := a.chainEntries(configID, configYAML); len(entries) > 0 {
+		tun, entryDomain, err = startChainedTunnel(configYAML, entries, func() {
+			log.Println("underlying network changed, reconnecting")
+			diag(diagCatVPN, "networkChanged", "configID", configID)
+			runtime.EventsEmit(a.ctx, "tunnel:reconnecting")
+			a.attemptReconnect(configID, configYAML, 1)
+		})
+		if err != nil {
+			diag(diagCatVPN, "chainFallback", "configID", configID, "entries", len(entries), "err", err.Error())
+		} else {
+			diag(diagCatVPN, "chainUp", "configID", configID, "entry", entryDomain)
+			paths = nil
+		}
+	}
 	for i, y := range paths {
 		used := y
 		tun, err = startTunnel(configID, used, func() {
@@ -232,6 +253,7 @@ func (a *App) Connect(configID string, configYAML string) string {
 	a.mu.Lock()
 	a.tunnel = tun
 	a.activeConfigID = configID
+	a.entryDomain = entryDomain
 	a.mu.Unlock()
 	saveLastActiveID(configID)
 	log.Println("connected")
@@ -281,6 +303,7 @@ func (a *App) Disconnect() {
 	a.tunnel.Stop()
 	a.tunnel = nil
 	a.activeConfigID = ""
+	a.entryDomain = ""
 	log.Println("disconnected")
 }
 
@@ -289,6 +312,8 @@ type statusResponse struct {
 	Alive          bool   `json:"alive"`
 	Stats          string `json:"stats"`
 	ActiveConfigID string `json:"activeConfigId"`
+	// The entry server's domain when entry and exit are split, else "".
+	Entry string `json:"entry"`
 	// "Поддерживать соединение"'s state - see linkguard.Status.
 	KeepAlive json.RawMessage `json:"keepAlive"`
 }
@@ -304,6 +329,7 @@ func (a *App) Status() string {
 	resp := statusResponse{
 		Connected:      a.tunnel != nil,
 		ActiveConfigID: a.activeConfigID,
+		Entry:          a.entryDomain,
 		KeepAlive:      json.RawMessage(keepAliveStatusJSON()),
 	}
 	if a.tunnel != nil {
@@ -434,6 +460,7 @@ func (a *App) DeleteConfig(id string) string {
 		a.tunnel.Stop()
 		a.tunnel = nil
 		a.activeConfigID = ""
+		a.entryDomain = ""
 	}
 	if a.wantedID == id {
 		a.wantedID = ""
@@ -452,6 +479,8 @@ func (a *App) DeleteConfig(id string) string {
 // yet" rather than a hard error since this runs on a background timer.
 func (a *App) Ping(configYAML string) string {
 	result, err := pingConfig(configYAML)
+	// How it answers from here is how good an entry it makes (chain.Order).
+	chain.NotePing(configYAML, err == nil, result.LatencyMs)
 	if err != nil {
 		return "{}"
 	}

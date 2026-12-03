@@ -229,6 +229,7 @@ class PhantomVpnService : VpnService() {
             unregisterNetworkCallback()
             stopTunnelBounded(tunnel, "switching config")
             tunnel = null
+            RoutingStore.activeEntry = ""
             Mobile.setPingProtector(null)
             try {
                 tunInterface?.close()
@@ -288,7 +289,12 @@ class PhantomVpnService : VpnService() {
                     override fun protect(fd: Long): Boolean = this@PhantomVpnService.protect(fd.toInt())
                 }
 
+                // Entry and exit split (internal/chain): this config is the
+                // exit, the others are where the device may connect.
+                Mobile.setChainEntries(RoutingStore.chainEntries(this, configId))
                 tunnel = Mobile.start(configYaml, pfd.fd.toLong(), MTU.toLong(), protector)
+                RoutingStore.activeEntry = tunnel?.entryDomain().orEmpty()
+                FileLog.i("entry: ${RoutingStore.activeEntry.ifEmpty { "direct" }}")
                 // Config pings and auto-select probes run in this same process,
                 // so while this tunnel is up they'd be captured by it too and
                 // measure the path through the current server instead of the
@@ -625,6 +631,7 @@ class PhantomVpnService : VpnService() {
             activeConfigYaml = null
             stopTunnelBounded(tunnel, "disconnect")
             tunnel = null
+            RoutingStore.activeEntry = ""
             Mobile.setPingProtector(null)
 
             try {
@@ -663,6 +670,7 @@ class PhantomVpnService : VpnService() {
         activeConfigId = null
         activeConfigYaml = null
         tunnel = null
+        RoutingStore.activeEntry = ""
         Mobile.setPingProtector(null)
         try {
             tunInterface?.close()

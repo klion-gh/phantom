@@ -13,8 +13,10 @@ import (
 	"syscall"
 	"time"
 
+	"phantom/internal/chain"
 	"phantom/internal/config"
 	"phantom/internal/netstack"
+	"phantom/internal/relaypath"
 	"phantom/internal/transport"
 	"phantom/internal/tunnel"
 
@@ -70,11 +72,16 @@ var directDNSResolver = transport.NewProtectedResolver(nil)
 // process's own connection to the Phantom server from looping back into the
 // tunnel it is establishing - see StartWindows for why the ordering matters.
 type WinTunnel struct {
-	pool      *transport.ConnPool
-	cancel    context.CancelFunc
-	inner     *netstack.Tunnel
-	tunDevice tun.Device
-	linkEP    *channel.Endpoint
+	pool *transport.ConnPool
+	// Entry and exit split (internal/chain): the pool to the entry server
+	// pool's connections run through, and its domain. Nil and "" when pool
+	// dials its server directly.
+	entryPool   *transport.ConnPool
+	entryDomain string
+	cancel      context.CancelFunc
+	inner       *netstack.Tunnel
+	tunDevice   tun.Device
+	linkEP      *channel.Endpoint
 
 	bypassServerIPs []string // /32 host routes added via the original gateway (one per endpoint IP); empty if none
 }
@@ -102,6 +109,18 @@ type WinTunnel struct {
 // Wi-Fi, etc.) - the caller's job is to reconnect from scratch, mirroring the
 // Android app's ConnectivityManager-triggered reconnect.
 func StartWindows(configYAML string, onNetworkChanged func()) (*WinTunnel, error) {
+	return startWindows(configYAML, "", onNetworkChanged)
+}
+
+// StartWindowsChained is StartWindows with entry and exit split (see
+// internal/chain): entryYAML's server is the one this machine connects to -
+// and the only one it needs a bypass route for - and exitYAML's, reached
+// through it, the one traffic leaves from.
+func StartWindowsChained(entryYAML, exitYAML string, onNetworkChanged func()) (*WinTunnel, error) {
+	return startWindows(entryYAML, exitYAML, onNetworkChanged)
+}
+
+func startWindows(configYAML, exitYAML string, onNetworkChanged func()) (*WinTunnel, error) {
 	cfg, err := config.ParseClientConfig([]byte(configYAML))
 	if err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
@@ -219,12 +238,28 @@ func StartWindows(configYAML string, onNetworkChanged func()) (*WinTunnel, error
 	pool := transport.NewConnPool(poolSize, transport.NewFailoverDialer(tlsCfg))
 	w.pool = pool
 
-	dialCtx, dialCancel := context.WithTimeout(ctx, 15*time.Second)
+	dialTimeout := 15 * time.Second
+	if exitYAML != "" {
+		dialTimeout = chain.EntryTimeout
+	}
+	dialCtx, dialCancel := context.WithTimeout(ctx, dialTimeout)
 	mux, err := pool.Get(dialCtx)
 	dialCancel()
 	if err != nil {
 		w.Stop()
 		return nil, fmt.Errorf("connect: %w", err)
+	}
+	if exitYAML != "" {
+		// What connected is the entry; the tunnel runs on a pool to the
+		// exit through it.
+		exitPool, exitMux, exitDomain, err := dialExitVia(ctx, exitYAML, pool)
+		if err != nil {
+			w.Stop()
+			return nil, &chainExitError{fmt.Errorf("exit through %s: %w", cfg.Domain, err)}
+		}
+		w.entryPool, w.entryDomain = pool, cfg.Domain
+		w.pool, pool, mux = exitPool, exitPool, exitMux
+		log.Printf("chain: entering via %s, leaving via %s", cfg.Domain, exitDomain)
 	}
 
 	tunDev, err := tun.CreateTUN(tunIfaceName, tunMTU)
@@ -347,6 +382,9 @@ func (w *WinTunnel) Stop() {
 	// server again mid-teardown.
 	if w.pool != nil {
 		w.pool.Close()
+	}
+	if w.entryPool != nil {
+		w.entryPool.Close()
 	}
 	if w.inner != nil {
 		w.inner.Stop()
@@ -582,3 +620,77 @@ func addDefaultRoute(ifaceName string) error {
 	}
 	return nil
 }
+
+// chainExitError is a split connect whose entry worked but whose exit didn't
+// answer through it: another entry won't help.
+type chainExitError struct{ err error }
+
+func (e *chainExitError) Error() string { return e.err.Error() }
+func (e *chainExitError) Unwrap() error { return e.err }
+
+// dialExitVia connects to exitYAML's server through entry (internal/chain).
+// Nothing about the exit is resolved or routed on this machine: the entry
+// server opens the connection.
+func dialExitVia(ctx context.Context, exitYAML string, entry *transport.ConnPool) (*transport.ConnPool, *tunnel.Multiplexer, string, error) {
+	cfg, err := config.ParseClientConfig([]byte(exitYAML))
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("parse config: %w", err)
+	}
+	psk, err := cfg.GetPSK()
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("psk: %w", err)
+	}
+	serverPub, err := cfg.GetServerPublicKey()
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("server_public_key: %w", err)
+	}
+	poolSize := cfg.PoolSize
+	if poolSize <= 0 {
+		poolSize = 4
+	}
+	pool := transport.NewConnPool(poolSize, transport.NewFailoverDialer(&transport.TLSClientConfig{
+		Domain:      cfg.Domain,
+		Fingerprint: cfg.Fingerprint,
+		ServerAddr:  cfg.Server,
+		ServerAddrs: cfg.ServerList(),
+		PSK:         psk,
+		ServerPub:   serverPub,
+		DialVia:     chain.Via(entry),
+	}))
+	dialCtx, cancel := context.WithTimeout(ctx, chain.ExitTimeout)
+	mux, err := pool.Get(dialCtx)
+	cancel()
+	if err != nil {
+		pool.Close()
+		return nil, nil, "", err
+	}
+	return pool, mux, cfg.Domain, nil
+}
+
+// startChainedTunnel connects to exitYAML through the first of entries that
+// carries it. A failure is returned for the caller to connect directly.
+func startChainedTunnel(exitYAML string, entries []string, onNetworkChanged func()) (activeTunnel, string, error) {
+	var lastErr error
+	for _, entry := range entries {
+		for _, path := range relaypath.Order(entry, withRelaySetting(entry)) {
+			w, err := StartWindowsChained(path, exitYAML, onNetworkChanged)
+			if err == nil {
+				relaypath.Report(entry, path)
+				chain.Remember(exitYAML, entry)
+				return w, w.entryDomain, nil
+			}
+			lastErr = err
+			log.Printf("chain: entry failed: %v", err)
+			var ce *chainExitError
+			if errors.As(err, &ce) {
+				break
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no entry")
+	}
+	return nil, "", lastErr
+}
+
+const chainSupported = true

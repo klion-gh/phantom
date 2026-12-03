@@ -62,6 +62,10 @@ export function GetDomesticBypass() {
   return window['go']['main']['App']['GetDomesticBypass']();
 }
 
+export function GetSplitEntry() {
+  return window['go']['main']['App']['GetSplitEntry']();
+}
+
 export function GetAppearance() {
   return window['go']['main']['App']['GetAppearance']();
 }
@@ -156,6 +160,10 @@ export function SetAdBlock(arg1) {
 
 export function SetDomesticBypass(arg1) {
   return window['go']['main']['App']['SetDomesticBypass'](arg1);
+}
+
+export function SetSplitEntry(arg1) {
+  return window['go']['main']['App']['SetSplitEntry'](arg1);
 }
 
 export function SetAppearance(arg1, arg2) {

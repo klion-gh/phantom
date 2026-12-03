@@ -1312,6 +1312,7 @@ private fun RelaysSection() {
     KeepAliveTile()
     AdBlockTile()
     DomesticBypassTile()
+    SplitEntryTile()
 
     run {
         Spacer(modifier = Modifier.height(12.dp))
@@ -1425,6 +1426,43 @@ private fun AdBlockTile() {
                 RoutingStore.setAdBlock(context, it)
                 PhantomVpnService.applyRoutingToActiveTunnel()
             },
+        )
+    }
+}
+
+// "Разделять вход и выход" - internal/chain. Takes effect on the next
+// connect; while a split tunnel is up the line under the title names the
+// entry server.
+@Composable
+private fun SplitEntryTile() {
+    val context = LocalContext.current
+    val status by VpnStateHolder.state.collectAsState()
+    val entry = RoutingStore.activeEntry
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 6.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                I18n.t("split_entry"),
+                color = TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                if (status.status == ConnectionStatus.CONNECTED && entry.isNotEmpty()) {
+                    I18n.t("split_entry_via").format(entry)
+                } else {
+                    I18n.t("split_entry_hint")
+                },
+                color = TextSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+            )
+        }
+        GradientSwitch(
+            checked = RoutingStore.splitEntry,
+            onCheckedChange = { RoutingStore.setSplitEntry(context, it) },
         )
     }
 }

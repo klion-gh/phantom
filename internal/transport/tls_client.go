@@ -50,6 +50,14 @@ type TLSClientConfig struct {
 	// every client.
 	WrapConn func(net.Conn) net.Conn
 
+	// DialVia, if set, replaces the TCP connect: the connection to addr is
+	// whatever it returns - a stream through another server's tunnel when
+	// entry and exit are split (internal/chain). Nothing is resolved here
+	// then (the entry server resolves the name), and the per-SNI handshake
+	// pacing is skipped: these handshakes are inside the entry's tunnel, out
+	// of sight of anything on the path.
+	DialVia func(ctx context.Context, addr string) (net.Conn, error)
+
 	// rootCAs overrides the system trust store. Tests only (unexported): it
 	// lets them run the real Dial path - fingerprint, handshake pacing, TLS
 	// 1.3, the disguised handshake - against a throwaway certificate.
@@ -155,21 +163,29 @@ func dialName(ctx context.Context, cfg *TLSClientConfig, addr string) (net.Conn,
 		}
 	}
 
-	// Resolved here rather than by the dialer, so the lookup can go through
-	// cfg.Resolver and fall back to the last good address - see resolve.go.
-	targets, err := resolveServer(ctx, cfg.Resolver, addr)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", errTCPDial, err)
+	var conn net.Conn
+	if cfg.DialVia != nil {
+		var err error
+		if conn, err = cfg.DialVia(ctx, addr); err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", errTCPDial, err)
+		}
+	} else {
+		// Resolved here rather than by the dialer, so the lookup can go through
+		// cfg.Resolver and fall back to the last good address - see resolve.go.
+		targets, err := resolveServer(ctx, cfg.Resolver, addr)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", errTCPDial, err)
+		}
+		// IPv4 and IPv6 raced, so a server whose IPv4 is blocked is reached over
+		// IPv6 in a fraction of a second instead of after a full timeout.
+		conn, err = dialRace(ctx, func(ctx context.Context, target string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp", target)
+		}, targets)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", errTCPDial, err)
+		}
 	}
-	// IPv4 and IPv6 raced, so a server whose IPv4 is blocked is reached over
-	// IPv6 in a fraction of a second instead of after a full timeout.
-	conn, err := dialRace(ctx, func(ctx context.Context, target string) (net.Conn, error) {
-		return dialer.DialContext(ctx, "tcp", target)
-	}, targets)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", errTCPDial, err)
-	}
-	if host, _, splitErr := net.SplitHostPort(addr); splitErr == nil && net.ParseIP(host) == nil {
+	if host, _, splitErr := net.SplitHostPort(addr); cfg.DialVia == nil && splitErr == nil && net.ParseIP(host) == nil {
 		if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 			rememberGoodIP(host, tcpAddr.IP.String())
 		}
@@ -193,7 +209,9 @@ func dialName(ctx context.Context, cfg *TLSClientConfig, addr string) (net.Conn,
 	// Paces handshakes to one SNI - see waitHandshakeTurn. After the TCP
 	// connect, right before the ClientHello: it's the ClientHellos' spacing
 	// that's counted, and TCP connect times vary too much to pace by.
-	if err := waitHandshakeTurn(ctx, cfg.Domain); err != nil {
+	if cfg.DialVia != nil {
+		// Inside the entry's tunnel - see DialVia.
+	} else if err := waitHandshakeTurn(ctx, cfg.Domain); err != nil {
 		conn.Close()
 		return nil, nil, fmt.Errorf("waiting to handshake: %w", err)
 	}

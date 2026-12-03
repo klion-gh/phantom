@@ -38,6 +38,7 @@ object RoutingStore {
     private const val APPS_KEY = "smart_vpn_apps"
     private const val AD_BLOCK_KEY = "youtube_adblock"
     private const val DOMESTIC_BYPASS_KEY = "domestic_bypass"
+    private const val SPLIT_ENTRY_KEY = "split_entry_exit"
 
     /** A starting point, not a recommendation - trivially editable, and only
      *  ever used to seed the very first run so the list isn't an empty box
@@ -81,6 +82,15 @@ object RoutingStore {
     var domesticBypass by mutableStateOf(true)
         private set
 
+    /** "Разделять вход и выход" - internal/chain. On by default: the chosen
+     *  config is what sites see, another of the user's configs is where the
+     *  device connects. */
+    var splitEntry by mutableStateOf(true)
+        private set
+
+    /** The entry server's domain while a split tunnel is up, "" otherwise. */
+    var activeEntry by mutableStateOf("")
+
     /**
      * True once the routed-sites list has changed since the tunnel was last
      * (re)connected. Editing the list already reaches brand-new connections
@@ -121,6 +131,7 @@ object RoutingStore {
         apps = decodeList(p.getString(APPS_KEY, null))?.toSet() ?: emptySet()
         adBlock = p.getBoolean(AD_BLOCK_KEY, false)
         domesticBypass = p.getBoolean(DOMESTIC_BYPASS_KEY, true)
+        splitEntry = p.getBoolean(SPLIT_ENTRY_KEY, true)
     }
 
     fun toggleApp(context: Context, packageName: String) {
@@ -137,6 +148,20 @@ object RoutingStore {
     fun setDomesticBypass(context: Context, value: Boolean) {
         domesticBypass = value
         prefs(context).edit().putBoolean(DOMESTIC_BYPASS_KEY, value).apply()
+    }
+
+    fun setSplitEntry(context: Context, value: Boolean) {
+        splitEntry = value
+        prefs(context).edit().putBoolean(SPLIT_ENTRY_KEY, value).apply()
+    }
+
+    /** The configs a connect to [exitId] may enter through, as
+     *  mobile.SetChainEntries wants them - "" with the split off. */
+    fun chainEntries(context: Context, exitId: String): String {
+        if (!splitEntry) return ""
+        return ConfigStore.loadAll(context)
+            .filter { it.id != exitId }
+            .joinToString("\n---\n") { it.yaml.trim() }
     }
 
     fun setSmartEnabled(context: Context, value: Boolean) {

@@ -31,6 +31,8 @@ export function GetAdBlock():Promise<string>;
 
 export function GetDomesticBypass():Promise<string>;
 
+export function GetSplitEntry():Promise<string>;
+
 export function GetAppearance():Promise<string>;
 
 export function GetBetaUpdates():Promise<boolean>;
@@ -78,6 +80,8 @@ export function SelectRelay(arg1:string):Promise<string>;
 export function SetAdBlock(arg1:boolean):Promise<void>;
 
 export function SetDomesticBypass(arg1:boolean):Promise<void>;
+
+export function SetSplitEntry(arg1:boolean):Promise<void>;
 
 export function SetAppearance(arg1:string,arg2:string):Promise<void>;
 

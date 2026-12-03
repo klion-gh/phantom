@@ -34,6 +34,7 @@ import (
 	"syscall"
 	"time"
 
+	"phantom/internal/chain"
 	"phantom/internal/config"
 	"phantom/internal/diag"
 	"phantom/internal/geoip"
@@ -69,6 +70,12 @@ type Tunnel struct {
 	cancel context.CancelFunc
 	inner  *netstack.Tunnel
 	engine *routing.Engine
+
+	// Entry and exit split (internal/chain): the pool to the entry server
+	// that pool's connections run through, and the entry's domain. Nil and
+	// "" when connected to the server directly.
+	entryPool   *transport.ConnPool
+	entryDomain string
 }
 
 // directDialer dials outside the tunnel, protecting the socket first so
@@ -172,6 +179,21 @@ func Start(configYAML string, tunFD int, mtu int, protector Protector) (*Tunnel,
 	if mtu <= 0 {
 		mtu = 1500
 	}
+	// Entry and exit split: configYAML is the exit, reached through one of
+	// the other configs. Failing that, the exit directly, as always - the
+	// address sites see stays the one the user picked either way.
+	if entries := chain.Order(configYAML, chainEntries()); len(entries) > 0 {
+		t, err := startChained(configYAML, entries, tunFD, mtu, protector)
+		if err == nil {
+			setActiveTunnel(t, configYAML)
+			return t, nil
+		}
+		var ce *connectError
+		if !errors.As(err, &ce) {
+			return nil, err
+		}
+		diag.Event(diag.CatVPN, "chainFallback", "entries", len(entries), "err", err.Error())
+	}
 	// Through the relay and directly, preferred path first - see
 	// internal/relaypath: a server the relay can't reach (blocked by its IPv4
 	// address) may still answer directly, over IPv6.
@@ -204,18 +226,28 @@ func (e *connectError) Error() string { return "connect: " + e.err.Error() }
 func (e *connectError) Unwrap() error { return e.err }
 
 func startConfig(configYAML string, tunFD int, mtu int, protector Protector) (*Tunnel, error) {
+	cfg, tlsCfg, poolSize, err := clientTLS(configYAML, protector)
+	if err != nil {
+		return nil, err
+	}
+	pool := transport.NewConnPool(poolSize, transport.NewFailoverDialer(tlsCfg))
+	return startOnPool(cfg, pool, nil, 15*time.Second, tunFD, mtu, protector)
+}
+
+// clientTLS reads one config into what the transport dials it with.
+func clientTLS(configYAML string, protector Protector) (*config.ClientConfig, *transport.TLSClientConfig, int, error) {
 	cfg, err := config.ParseClientConfig([]byte(configYAML))
 	if err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
+		return nil, nil, 0, fmt.Errorf("parse config: %w", err)
 	}
 
 	psk, err := cfg.GetPSK()
 	if err != nil {
-		return nil, fmt.Errorf("psk: %w", err)
+		return nil, nil, 0, fmt.Errorf("psk: %w", err)
 	}
 	serverPub, err := cfg.GetServerPublicKey()
 	if err != nil {
-		return nil, fmt.Errorf("server_public_key: %w", err)
+		return nil, nil, 0, fmt.Errorf("server_public_key: %w", err)
 	}
 
 	tlsCfg := &transport.TLSClientConfig{
@@ -239,17 +271,78 @@ func startConfig(configYAML string, tunFD int, mtu int, protector Protector) (*T
 	if poolSize <= 0 {
 		poolSize = 4
 	}
+	return cfg, tlsCfg, poolSize, nil
+}
 
+// startChained connects to exitYAML's server through the first of entries
+// that carries it (see internal/chain), each entry through the relay or
+// directly the way a direct connect would go.
+func startChained(exitYAML string, entries []string, tunFD int, mtu int, protector Protector) (*Tunnel, error) {
+	exitCfg, exitTLS, poolSize, err := clientTLS(exitYAML, protector)
+	if err != nil {
+		return nil, err
+	}
+	// The exit is reached from the entry server, not from here: no relay
+	// name, no protected sockets, no lookups on this side.
+	exitTLS.RelayDomain, exitTLS.ProtectFD, exitTLS.Resolver = "", nil, nil
+	var lastErr error = &connectError{errors.New("no entry")}
+	for _, entry := range entries {
+		for _, path := range relaypath.Order(entry, withRelay(entry)) {
+			entryCfg, entryTLS, entrySize, err := clientTLS(path, protector)
+			if err != nil {
+				break
+			}
+			entryPool := transport.NewConnPool(entrySize, transport.NewFailoverDialer(entryTLS))
+			ctx, cancel := context.WithTimeout(context.Background(), chain.EntryTimeout)
+			_, err = entryPool.Get(ctx)
+			cancel()
+			if err != nil {
+				entryPool.Close()
+				diag.Event(diag.CatVPN, "chainEntryFail", "entry", entryCfg.Domain, "err", err.Error())
+				lastErr = &connectError{err}
+				continue
+			}
+			relaypath.Report(entry, path)
+			exit := *exitTLS
+			exit.DialVia = chain.Via(entryPool)
+			pool := transport.NewConnPool(poolSize, transport.NewFailoverDialer(&exit))
+			t, err := startOnPool(exitCfg, pool, entryPool, chain.ExitTimeout, tunFD, mtu, protector)
+			if err != nil {
+				diag.Event(diag.CatVPN, "chainExitFail", "entry", entryCfg.Domain, "exit", exitCfg.Domain, "err", err.Error())
+				var ce *connectError
+				if !errors.As(err, &ce) {
+					return nil, err
+				}
+				lastErr = err
+				break // the entry works; another path to it won't help
+			}
+			chain.Remember(exitYAML, entry)
+			t.entryDomain = entryCfg.Domain
+			diag.Event(diag.CatVPN, "chainUp", "entry", entryCfg.Domain, "exit", exitCfg.Domain, "relay", path != entry)
+			return t, nil
+		}
+	}
+	return nil, lastErr
+}
+
+// startOnPool brings the tunnel up on pool (whose dial goes through
+// entryPool when entry and exit are split - closed with the tunnel), giving
+// the first connection dialTimeout.
+func startOnPool(cfg *config.ClientConfig, pool *transport.ConnPool, entryPool *transport.ConnPool, dialTimeout time.Duration, tunFD int, mtu int, protector Protector) (*Tunnel, error) {
 	ctx, cancel := context.WithCancel(context.Background())
+	closeAll := func() {
+		pool.Close()
+		if entryPool != nil {
+			entryPool.Close()
+		}
+		cancel()
+	}
 
-	pool := transport.NewConnPool(poolSize, transport.NewFailoverDialer(tlsCfg))
-
-	dialCtx, dialCancel := context.WithTimeout(ctx, 15*time.Second)
+	dialCtx, dialCancel := context.WithTimeout(ctx, dialTimeout)
 	mux, err := pool.Get(dialCtx)
 	dialCancel()
 	if err != nil {
-		pool.Close()
-		cancel()
+		closeAll()
 		return nil, &connectError{err}
 	}
 
@@ -258,8 +351,7 @@ func startConfig(configYAML string, tunFD int, mtu int, protector Protector) (*T
 		MTU: uint32(mtu),
 	})
 	if err != nil {
-		pool.Close()
-		cancel()
+		closeAll()
 		return nil, fmt.Errorf("link endpoint: %w", err)
 	}
 
@@ -267,8 +359,7 @@ func startConfig(configYAML string, tunFD int, mtu int, protector Protector) (*T
 	inner, err := netstack.New(session, linkEP, mtu)
 	if err != nil {
 		session.Close()
-		pool.Close()
-		cancel()
+		closeAll()
 		return nil, err
 	}
 	// Lets the tunnel recover on its own from the one connection to the
@@ -340,7 +431,7 @@ func startConfig(configYAML string, tunFD int, mtu int, protector Protector) (*T
 		"dnsFake", fakeDNSServer,
 		"dnsUpstream", upstreamDNSAddr)
 
-	return &Tunnel{pool: pool, cancel: cancel, inner: inner, engine: engine}, nil
+	return &Tunnel{pool: pool, cancel: cancel, inner: inner, engine: engine, entryPool: entryPool}, nil
 }
 
 // NetworkChanged moves a running tunnel onto a new physical network without
@@ -356,6 +447,11 @@ func startConfig(configYAML string, tunFD int, mtu int, protector Protector) (*T
 // seconds later read as another network change - a reconnect every ~7s, with
 // the internet effectively down for as long as it lasted.
 func (t *Tunnel) NetworkChanged(dnsServers string) {
+	// The entry first: the exit's connections ride it, and must be redialed
+	// over the new network's entry connections, not the dying ones.
+	if t.entryPool != nil {
+		t.entryPool.Recycle()
+	}
 	if t.pool != nil {
 		t.pool.Recycle()
 	}
@@ -396,10 +492,17 @@ func (t *Tunnel) Stop() {
 	if t.pool != nil {
 		t.pool.Close()
 	}
+	if t.entryPool != nil {
+		t.entryPool.Close()
+	}
 	if t.inner != nil {
 		t.inner.Stop()
 	}
 }
+
+// EntryDomain is the domain of the server this tunnel enters through when
+// entry and exit are split - "" when connected to its own server directly.
+func (t *Tunnel) EntryDomain() string { return t.entryDomain }
 
 // Stats returns a small JSON blob {"uptime_seconds":N,"bytes_up":N,"bytes_down":N}
 // for the UI to poll. A plain string keeps this gomobile-safe.
@@ -425,6 +528,8 @@ func (t *Tunnel) IsAlive() bool {
 // internal/pingcheck, shared with the Windows app.
 func Ping(configYAML string) (string, error) {
 	result, err := pingVia(configYAML, pingcheck.PingWith)
+	// How it answers from here is how good an entry it makes (chain.Order).
+	chain.NotePing(configYAML, err == nil, result.LatencyMs)
 	if err != nil {
 		return "", err
 	}

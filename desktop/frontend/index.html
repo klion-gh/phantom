@@ -88,6 +88,17 @@
                 <button id="domestic-toggle" class="toggle-switch"><span class="toggle-switch-thumb"></span></button>
               </div>
 
+              <!-- "Разделять вход и выход" (internal/chain): the chosen config
+                   is what sites see, another of the user's configs is where this
+                   machine connects. On by default. -->
+              <div id="split-entry-tile" class="relay-row keepalive-row hidden">
+                <div class="keepalive-text">
+                  <span class="relay-row-title" data-i18n="split_entry">Разделять вход и выход</span>
+                  <span id="split-entry-status" class="keepalive-status"></span>
+                </div>
+                <button id="split-entry-toggle" class="toggle-switch"><span class="toggle-switch-thumb"></span></button>
+              </div>
+
               <div id="relay-group" class="tile-group hidden">
                 <div class="tile-group-header">
                   <span class="tile-group-title" data-i18n="relays">Ретрансляторы</span>
