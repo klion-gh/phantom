@@ -43,6 +43,32 @@ const (
 	ExitTimeout  = 10 * time.Second
 )
 
+// Budget bounds the whole split attempt - every entry, through the relay and
+// directly - before the connect falls back to the exit directly. Without it
+// three entries on two paths each could take most of a minute, longer than
+// "Поддерживать соединение" waits for a connect it asked for (and longer
+// than anyone waits looking at a spinner).
+const Budget = 18 * time.Second
+
+// Deadline tracks Budget for one connect.
+type Deadline struct{ end time.Time }
+
+// NewDeadline starts the budget for one connect.
+func NewDeadline() Deadline { return Deadline{end: time.Now().Add(Budget)} }
+
+// Next returns how long the next step may take - at most max, at most what
+// is left - and false once too little is left for a step to be worth it.
+func (d Deadline) Next(max time.Duration) (time.Duration, bool) {
+	left := time.Until(d.end)
+	if left < 2*time.Second {
+		return 0, false
+	}
+	if left < max {
+		return left, true
+	}
+	return max, true
+}
+
 // Via returns a dial function for transport.TLSClientConfig.DialVia: every
 // connection to the exit is a stream through the entry's pool, opened by the
 // entry server to the exit's address.

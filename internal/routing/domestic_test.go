@@ -125,3 +125,18 @@ func TestDomesticBypassInSmartModeWithEmptyList(t *testing.T) {
 		t.Error("smart mode with nothing listed still tunnels the rest")
 	}
 }
+
+// What one tunnel learned still holds in the next: apps keep the addresses
+// they resolved before a reconnect.
+func TestDomesticAddressesOutliveTheEngine(t *testing.T) {
+	first := NewEngine()
+	feed(t, first, answer(t, "ozon.ru", "185.73.192.10"))
+	next := NewEngine()
+	if next.ShouldTunnel("tcp", "185.73.192.10:443") {
+		t.Error("an address learned before the reconnect should still go direct")
+	}
+	next.SetDomesticBypass(false)
+	if first.ShouldTunnel("tcp", "185.73.192.10:443") {
+		t.Error("one engine's switch must not turn off another's")
+	}
+}

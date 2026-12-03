@@ -64,7 +64,19 @@ func (e *Engine) BlockDNSQuery(qname string) bool {
 // BlockFlow reports whether a new flow is refused outright: DoH/DoT to the
 // public resolvers above while ad blocking is on (see dohResolvers).
 func (e *Engine) BlockFlow(network, target string) bool {
-	if !e.adBlock.Load() || network != "tcp" && network != "udp" {
+	return e.adBlock.Load() && IsPublicDoH(network, target)
+}
+
+// IsPublicDoH reports whether a flow is DoH/DoT to one of dohResolvers.
+//
+// Deliberately not refused for the domestic bypass, though names resolved
+// that way never reach its DNS sniffer (so in such a browser Russian sites
+// keep riding the tunnel): a browser or phone the user set to one of these
+// providers explicitly doesn't fall back to plain DNS, and refusing it would
+// take their whole internet down with a switch that is on by default. Ad
+// blocking is opt-in, which is why it may.
+func IsPublicDoH(network, target string) bool {
+	if network != "tcp" && network != "udp" {
 		return false
 	}
 	host, port, err := net.SplitHostPort(target)

@@ -230,7 +230,11 @@ func (a *App) Connect(configID string, configYAML string) string {
 			log.Println("underlying network changed, reconnecting")
 			diag(diagCatVPN, "networkChanged", "configID", configID)
 			runtime.EventsEmit(a.ctx, "tunnel:reconnecting")
-			a.attemptReconnect(configID, used, 1)
+			// The config as saved, not the path that connected: Connect
+			// works out the relay and the entry again from it, and a
+			// relay-applied config there would read as a server behind the
+			// relay - the only path tried, and a wrong exit for the split.
+			a.attemptReconnect(configID, directYAML, 1)
 		})
 		if err == nil {
 			relaypath.Report(directYAML, used)

@@ -286,14 +286,19 @@ func startChained(exitYAML string, entries []string, tunFD int, mtu int, protect
 	// name, no protected sockets, no lookups on this side.
 	exitTLS.RelayDomain, exitTLS.ProtectFD, exitTLS.Resolver = "", nil, nil
 	var lastErr error = &connectError{errors.New("no entry")}
+	budget := chain.NewDeadline()
 	for _, entry := range entries {
 		for _, path := range relaypath.Order(entry, withRelay(entry)) {
+			entryWait, ok := budget.Next(chain.EntryTimeout)
+			if !ok {
+				return nil, lastErr
+			}
 			entryCfg, entryTLS, entrySize, err := clientTLS(path, protector)
 			if err != nil {
 				break
 			}
 			entryPool := transport.NewConnPool(entrySize, transport.NewFailoverDialer(entryTLS))
-			ctx, cancel := context.WithTimeout(context.Background(), chain.EntryTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), entryWait)
 			_, err = entryPool.Get(ctx)
 			cancel()
 			if err != nil {
@@ -306,6 +311,8 @@ func startChained(exitYAML string, entries []string, tunFD int, mtu int, protect
 			exit := *exitTLS
 			exit.DialVia = chain.Via(entryPool)
 			pool := transport.NewConnPool(poolSize, transport.NewFailoverDialer(&exit))
+			// The exit gets its full time even when the budget is nearly
+			// spent: the entry is up, and this is the step that pays off.
 			t, err := startOnPool(exitCfg, pool, entryPool, chain.ExitTimeout, tunFD, mtu, protector)
 			if err != nil {
 				diag.Event(diag.CatVPN, "chainExitFail", "entry", entryCfg.Domain, "exit", exitCfg.Domain, "err", err.Error())

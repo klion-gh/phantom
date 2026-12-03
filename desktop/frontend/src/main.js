@@ -1783,6 +1783,15 @@ document.getElementById('split-entry-toggle').addEventListener('click', async ()
   renderSplitEntry();
   await SetSplitEntry(splitEntry.enabled);
   diag(Cat.UI, 'splitEntry', { enabled: splitEntry.enabled });
+  // Connected: rebuild the tunnel so the switch takes effect now - through
+  // an entry, or straight to the server - rather than at the next connect.
+  if (currentStatus && currentStatus.connected) {
+    tunnelReconnecting = true;
+    renderNavRing();
+    const err = await ReconnectActive();
+    if (err) console.error('reconnect after the split switch failed:', err);
+    await refreshStatus();
+  }
 });
 
 // --- "Поддерживать соединение" -------------------------------------------

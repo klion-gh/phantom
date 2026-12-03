@@ -671,8 +671,12 @@ func dialExitVia(ctx context.Context, exitYAML string, entry *transport.ConnPool
 // carries it. A failure is returned for the caller to connect directly.
 func startChainedTunnel(exitYAML string, entries []string, onNetworkChanged func()) (activeTunnel, string, error) {
 	var lastErr error
+	budget := chain.NewDeadline()
 	for _, entry := range entries {
 		for _, path := range relaypath.Order(entry, withRelaySetting(entry)) {
+			if _, ok := budget.Next(chain.EntryTimeout); !ok {
+				return nil, "", fmt.Errorf("entries took too long: %w", lastErr)
+			}
 			w, err := StartWindowsChained(path, exitYAML, onNetworkChanged)
 			if err == nil {
 				relaypath.Report(entry, path)

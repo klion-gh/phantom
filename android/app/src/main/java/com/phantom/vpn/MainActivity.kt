@@ -1462,7 +1462,12 @@ private fun SplitEntryTile() {
         }
         GradientSwitch(
             checked = RoutingStore.splitEntry,
-            onCheckedChange = { RoutingStore.setSplitEntry(context, it) },
+            onCheckedChange = {
+                RoutingStore.setSplitEntry(context, it)
+                // Connected: reconnect so it takes effect now - through an
+                // entry, or straight to the server - not at the next connect.
+                RoutingController.reconnectActive(context)
+            },
         )
     }
 }
@@ -1495,6 +1500,9 @@ private fun DomesticBypassTile() {
             onCheckedChange = {
                 RoutingStore.setDomesticBypass(context, it)
                 PhantomVpnService.applyRoutingToActiveTunnel()
+                // Turned off: the Russian sites already open directly move
+                // into the tunnel now, not when their connections end.
+                PhantomVpnService.resetMisroutedFlows()
             },
         )
     }

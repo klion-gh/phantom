@@ -22,7 +22,11 @@ type KeepAliveListener interface {
 }
 
 // How long a connect asked of the app may take before it counts as failed.
-const keepAliveConnectWait = 40 * time.Second
+// A connect with entry and exit split may spend chain.Budget on entries and
+// then still go to the server directly (through the relay and without):
+// the wait has to cover all of it, or the guard gives up on a connect that
+// is about to succeed and starts another.
+const keepAliveConnectWait = 60 * time.Second
 
 // KeepAlive is "Поддерживать соединение" for the mobile app: the shared
 // internal/linkguard logic, wired to the app's tunnel and its connect path.

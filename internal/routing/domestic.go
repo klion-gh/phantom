@@ -63,15 +63,25 @@ type domesticAddr struct {
 	other    time.Time // last answer tying it to any other name
 }
 
-// domesticSet ties addresses to names for the domestic bypass.
-type domesticSet struct {
+// domesticTable ties addresses to names for the domestic bypass. One per
+// process, shared by every engine: on Android each connect builds a new
+// engine, and apps keep using the addresses they resolved before it - with a
+// fresh table those would all ride the tunnel until their DNS cache expired.
+type domesticTable struct {
 	mu    sync.RWMutex
 	addrs map[string]domesticAddr
-	on    atomic.Bool
+}
+
+var sharedDomestic = &domesticTable{addrs: map[string]domesticAddr{}}
+
+// domesticSet is one engine's view: the shared table and its own switch.
+type domesticSet struct {
+	*domesticTable
+	on atomic.Bool
 }
 
 func newDomesticSet() *domesticSet {
-	d := &domesticSet{addrs: map[string]domesticAddr{}}
+	d := &domesticSet{domesticTable: sharedDomestic}
 	d.on.Store(true)
 	return d
 }
@@ -87,7 +97,7 @@ func isDomesticName(name string) bool {
 }
 
 // observe records one DNS answer: name resolved to ips.
-func (d *domesticSet) observe(name string, ips []net.IP) {
+func (d *domesticTable) observe(name string, ips []net.IP) {
 	if len(ips) == 0 {
 		return
 	}
@@ -119,7 +129,7 @@ func (d *domesticSet) observe(name string, ips []net.IP) {
 
 // match reports whether a flow to host (a bare IP) goes direct: recently
 // answered for a domestic name, and not for any other.
-func (d *domesticSet) match(host string) bool {
+func (d *domesticTable) match(host string) bool {
 	ip := net.ParseIP(host)
 	if ip == nil {
 		return isDomesticName(host)
@@ -134,7 +144,7 @@ func (d *domesticSet) match(host string) bool {
 	return now.Sub(a.domestic) <= domesticTTL && now.Sub(a.other) > domesticTTL
 }
 
-func (d *domesticSet) count() int {
+func (d *domesticTable) count() int {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return len(d.addrs)
