@@ -4,6 +4,7 @@
 
 ## Действия
 
+- 2026-12-03 — **v2.8.9-beta.1** выпущена: «Российские сайты мимо VPN» и серая обводка островка (подробности — запись ниже). На телефоне ещё не проверено.
 - 2026-12-03 — «Российские сайты мимо VPN» (задача r4) и серая обводка островка на Android. Не выпущено:
   - Новый переключатель в настройках Android и Windows, по умолчанию включён. Сайты на .ru/.su/.рф и крупные российские сервисы на других доменах (VK, Яндекс, Mail.ru, Сбер, 2ГИС, CDN маркетплейсов) идут напрямую в обоих режимах, как с выключенным VPN. Цель: банки, Госуслуги и VK не видят адрес нашего сервера, и через сервер идёт меньше заметного трафика.
   - Как определяется: по DNS-ответам, проходящим через туннель (`internal/routing/domestic.go`, `Engine.SniffDNS`). Адрес, который недавно отвечал и за не-российское имя (общий CDN), остаётся в туннеле. Исключения: google.ru, youtube.ru и несколько заблокированных .ru-сайтов. То, что пользователь вписал в список сайтов, всегда идёт через VPN. DNS остаётся в туннеле.
@@ -74,6 +75,7 @@
 
 Стабильные — без пометки, бета — с пометкой. Полные списки изменений — в описаниях релизов на GitHub.
 
+- 2026-12-03 — **v2.8.9-beta.1** (beta) — Russian sites bypass the VPN by default (switch on Android and Windows), gray nav island outline on Android while off
 - 2026-12-03 — **v2.8.8-beta.1** (beta) — configs move from 8443 to 443 after a check, at most 3 handshakes per SNI per minute in the background, nav island outline shows connecting
 - 2026-11-25 — **v2.8.7-beta.1** (beta) — rare jittered probes, in-tunnel check of the current server, second connection only under load, connection rotation, port 443 by default
 - 2026-11-25 — **v2.8.6-beta.1** (beta) — relay or direct, whichever answers; failed pings logged
