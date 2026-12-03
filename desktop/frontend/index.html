@@ -78,6 +78,16 @@
                 <button id="adblock-toggle" class="toggle-switch"><span class="toggle-switch-thumb"></span></button>
               </div>
 
+              <!-- "Российские сайты мимо VPN" (internal/routing/domestic.go):
+                   Russian sites connect directly in both modes. On by default. -->
+              <div id="domestic-tile" class="relay-row keepalive-row hidden">
+                <div class="keepalive-text">
+                  <span class="relay-row-title" data-i18n="domestic">Российские сайты мимо VPN</span>
+                  <span class="keepalive-status" data-i18n="domestic_hint">Банки, Госуслуги, маркетплейсы и VK открываются напрямую</span>
+                </div>
+                <button id="domestic-toggle" class="toggle-switch"><span class="toggle-switch-thumb"></span></button>
+              </div>
+
               <div id="relay-group" class="tile-group hidden">
                 <div class="tile-group-header">
                   <span class="tile-group-title" data-i18n="relays">Ретрансляторы</span>

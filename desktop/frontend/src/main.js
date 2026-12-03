@@ -8,7 +8,7 @@ import './style.css';
 // install ever shows, so the app's own footprint grows by the whole set
 // (~2.4MB) once, not per flag shown.
 import 'flag-icons/css/flag-icons.min.css';
-import { Connect, Disconnect, Status, ReadLog, ListConfigs, AddConfig, UpdateConfig, DeleteConfig, SetConfigGeo, SetConfigPlace, ClearConfigCountry, Ping, ListResources, AddResource, DeleteResource, ApplyUpdate, GetLanguage, SetLanguage, Version, LookupCountry, GetAppearance, SetAppearance, GetBetaUpdates, SetBetaUpdates, ReadFullLog, GetRoutingState, SetSmartEnabled, SetSmartSites, SetSmartConfigs, SetAutoEnabled, SetAutoConfigs, SetSmartApps, ListRunningApps, PickAppExe, GetAdBlock, SetAdBlock, GetRelays, SetRelayEnabled, SelectRelay, AddRelay, UpdateRelay, DeleteRelay, SetRelayGeo, PingRelay, GetKeepAlive, SetKeepAlive, ReconnectActive, RoutingHealth, PopularResources, GetBrowserBridge, SetBrowserBridgeEnabled, RevokeBrowserClients, AnswerBrowserPairing, ProvisionServer, CancelProvision, ForgetServerKey } from '../wailsjs/go/main/App';
+import { Connect, Disconnect, Status, ReadLog, ListConfigs, AddConfig, UpdateConfig, DeleteConfig, SetConfigGeo, SetConfigPlace, ClearConfigCountry, Ping, ListResources, AddResource, DeleteResource, ApplyUpdate, GetLanguage, SetLanguage, Version, LookupCountry, GetAppearance, SetAppearance, GetBetaUpdates, SetBetaUpdates, ReadFullLog, GetRoutingState, SetSmartEnabled, SetSmartSites, SetSmartConfigs, SetAutoEnabled, SetAutoConfigs, SetSmartApps, ListRunningApps, PickAppExe, GetAdBlock, SetAdBlock, GetDomesticBypass, SetDomesticBypass, GetRelays, SetRelayEnabled, SelectRelay, AddRelay, UpdateRelay, DeleteRelay, SetRelayGeo, PingRelay, GetKeepAlive, SetKeepAlive, ReconnectActive, RoutingHealth, PopularResources, GetBrowserBridge, SetBrowserBridgeEnabled, RevokeBrowserClients, AnswerBrowserPairing, ProvisionServer, CancelProvision, ForgetServerKey } from '../wailsjs/go/main/App';
 import { t, getLang, setLang, applyStaticTranslations } from './i18n.js';
 import { BACKGROUNDS, initBackground, initMiniBackground } from './background.js';
 import { PALETTES } from './palettes.js';
@@ -1726,6 +1726,32 @@ document.getElementById('adblock-toggle').addEventListener('click', async () => 
   renderAdBlock();
   await SetAdBlock(adBlock.enabled);
   diag(Cat.UI, 'adBlock', { enabled: adBlock.enabled });
+});
+
+// --- "Российские сайты мимо VPN" -------------------------------------------
+
+let domestic = { enabled: true, supported: false };
+
+function renderDomestic() {
+  document.getElementById('domestic-tile').classList.toggle('hidden', !domestic.supported);
+  document.getElementById('domestic-toggle').classList.toggle('active', domestic.enabled);
+}
+
+(async () => {
+  try {
+    const parsed = JSON.parse(await GetDomesticBypass());
+    domestic = { enabled: !!parsed.enabled, supported: !!parsed.supported };
+  } catch (e) {
+    domestic = { enabled: true, supported: false };
+  }
+  renderDomestic();
+})();
+
+document.getElementById('domestic-toggle').addEventListener('click', async () => {
+  domestic.enabled = !domestic.enabled;
+  renderDomestic();
+  await SetDomesticBypass(domestic.enabled);
+  diag(Cat.UI, 'domesticBypass', { enabled: domestic.enabled });
 });
 
 // --- "Поддерживать соединение" -------------------------------------------

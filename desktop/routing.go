@@ -70,6 +70,16 @@ func loadAdBlock() bool { return loadSetting(adBlockFileName, "0", "1", "0") == 
 
 func saveAdBlock(on bool) { saveSetting(adBlockFileName, boolToSetting(on), "0", "1", "0") }
 
+// "Российские сайты мимо VPN" - see internal/routing/domestic.go. On by
+// default.
+const domesticBypassFileName = "domestic_bypass"
+
+func loadDomesticBypass() bool { return loadSetting(domesticBypassFileName, "1", "1", "0") == "1" }
+
+func saveDomesticBypass(on bool) {
+	saveSetting(domesticBypassFileName, boolToSetting(on), "1", "1", "0")
+}
+
 func loadAutoEnabled() bool { return loadSetting(autoEnabledFileName, "0", "1", "0") == "1" }
 
 func saveAutoEnabled(on bool) {
@@ -176,6 +186,7 @@ func saveAutoConfigs(ids []string) { saveStringList(autoConfigsFileName, ids) }
 func applyRoutingToEngine() <-chan struct{} {
 	applyAppsPlatform(loadSmartApps())
 	applyAdBlockPlatform(loadAdBlock())
+	applyDomesticBypassPlatform(loadDomesticBypass())
 	return applyRoutingPlatform(loadSmartSites(), loadSmartEnabled() && !loadAutoEnabled())
 }
 

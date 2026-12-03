@@ -31,6 +31,14 @@ func (t *Tunnel) SetAppRouting(count int, owner AppOwner) {
 	})
 }
 
+// SetDomesticBypass turns "Российские сайты мимо VPN" on or off for this
+// tunnel - see internal/routing/domestic.go. Live: the next flow sees it.
+func (t *Tunnel) SetDomesticBypass(on bool) {
+	if t.engine != nil {
+		t.engine.SetDomesticBypass(on)
+	}
+}
+
 // SetAdBlock turns "Блокировать рекламу YouTube" on or off for this tunnel -
 // see internal/routing/adblock.go. Live: the next DNS query sees it.
 func (t *Tunnel) SetAdBlock(on bool) {

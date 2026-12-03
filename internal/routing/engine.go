@@ -39,7 +39,7 @@ type Engine struct {
 	// "internet went down in smart mode" question is mostly answered by
 	// these: listed sites should be a small share, and anything counted
 	// under emptyList means smart mode was tunnelling everything.
-	whyListed, whyDNS, whyEmptyList, whyAllMode, whyBadTarget, whyDirect, whyApp atomic.Int64
+	whyListed, whyDNS, whyEmptyList, whyAllMode, whyBadTarget, whyDirect, whyApp, whyDomestic atomic.Int64
 	// Split DNS: queries for listed names (tunnel) vs everything else (direct).
 	dnsListed, dnsUnlisted atomic.Int64
 	sites                  atomic.Int64
@@ -53,6 +53,9 @@ type Engine struct {
 	adsBlocked atomic.Int64
 	ads        *DomainSet
 
+	// "Российские сайты мимо VPN" - see domestic.go.
+	domestic *domesticSet
+
 	// The list as last set, and how to look its names up (SetResolver).
 	entries []string
 	resolve Resolver
@@ -64,7 +67,7 @@ const seedLookupTimeout = 8 * time.Second
 func NewEngine() *Engine {
 	ads := NewDomainSet()
 	ads.Set(adDomains)
-	return &Engine{mode: ModeAll, domains: NewDomainSet(), ads: ads}
+	return &Engine{mode: ModeAll, domains: NewDomainSet(), ads: ads, domestic: newDomesticSet()}
 }
 
 // Domains exposes the underlying set so the DNS sniffer can learn into it.
@@ -167,6 +170,9 @@ func (e *Engine) DiagFields() []any {
 		"whyBadTarget", e.whyBadTarget.Swap(0),
 		"whyDirect", e.whyDirect.Swap(0),
 		"whyApp", e.whyApp.Swap(0),
+		"whyDomestic", e.whyDomestic.Swap(0),
+		"domestic", e.DomesticBypass(),
+		"domesticIPs", e.domestic.count(),
 		"adBlock", e.adBlock.Load(),
 		"adsBlocked", e.adsBlocked.Swap(0),
 		"apps", e.apps.Load(),
@@ -273,6 +279,18 @@ func (e *Engine) ShouldTunnel(network, target string) bool {
 	mode := e.mode
 	e.mu.RUnlock()
 
+	host, port, err := net.SplitHostPort(target)
+
+	// Where everything else rides the tunnel, Russian sites still go direct
+	// (domestic.go) - unless the user listed them, which says "through the
+	// VPN" whatever the mode.
+	if mode != ModeSmart || e.domains.Empty() && e.apps.Load() == 0 {
+		if err == nil && port != "53" && e.bypassDomestic(host) && !e.domains.Match(host) {
+			e.whyDomestic.Add(1)
+			return false
+		}
+	}
+
 	if mode != ModeSmart {
 		e.whyAllMode.Add(1)
 		return true
@@ -286,7 +304,6 @@ func (e *Engine) ShouldTunnel(network, target string) bool {
 		return true
 	}
 
-	host, port, err := net.SplitHostPort(target)
 	if err != nil {
 		e.whyBadTarget.Add(1)
 		return true

@@ -19,6 +19,12 @@ func applyAdBlockPlatform(on bool) { engine.SetAdBlock(on) }
 
 const adBlockSupported = true
 
+// applyDomesticBypassPlatform turns "Российские сайты мимо VPN" on or off in
+// the engine the tunnel consults (internal/routing/domestic.go).
+func applyDomesticBypassPlatform(on bool) { engine.SetDomesticBypass(on) }
+
+const domesticBypassSupported = true
+
 // applyRoutingPlatform puts the smart-VPN settings into this process's own
 // engine, which the in-process tunnel consults per flow.
 func applyRoutingPlatform(sites []string, smart bool) <-chan struct{} {
@@ -65,7 +71,7 @@ func installRouting(inner *netstack.Tunnel, physicalIfIndex uint32, haveIfIndex 
 	// through the tunnel when a listed program opened it (apps_windows.go).
 	inner.SetAppRouter(engine.TunnelApp)
 	inner.SetDNSObserver(func(stream io.ReadWriteCloser) io.ReadWriteCloser {
-		return routing.SniffDNS(stream, engine.Domains())
+		return engine.SniffDNS(stream)
 	})
 	// The engine's own counters ride along on netstack's periodic summary, so
 	// one line says both what flowed and why it went where it did.

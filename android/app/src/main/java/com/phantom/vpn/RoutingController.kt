@@ -224,6 +224,7 @@ object RoutingController {
             t.setAppRouting(0, null)
         }
         t.setAdBlock(RoutingStore.adBlock)
+        t.setDomesticBypass(RoutingStore.domesticBypass)
     }
 
     /** Set from [sync] (always called at startup); the [AppRouting.Owner]

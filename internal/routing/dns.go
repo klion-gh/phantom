@@ -25,12 +25,22 @@ import (
 // entry. That is inherent to any client that isn't a full resolver, not
 // specific to this implementation.
 func SniffDNS(inner io.ReadWriteCloser, set *DomainSet) io.ReadWriteCloser {
-	return &dnsSniffer{inner: inner, set: set}
+	return &dnsSniffer{inner: inner, learn: set.Learn}
+}
+
+// SniffDNS is the engine's sniffer: answers teach both the user's list (see
+// the function above) and the domestic bypass, which needs every answer -
+// domestic or not - to know who an address belongs to (see domestic.go).
+func (e *Engine) SniffDNS(inner io.ReadWriteCloser) io.ReadWriteCloser {
+	return &dnsSniffer{inner: inner, learn: func(name string, ips []net.IP) {
+		e.domains.Learn(name, ips)
+		e.domestic.observe(name, ips)
+	}}
 }
 
 type dnsSniffer struct {
 	inner io.ReadWriteCloser
-	set   *DomainSet
+	learn func(name string, ips []net.IP)
 }
 
 func (d *dnsSniffer) Read(p []byte) (int, error) {
@@ -38,7 +48,9 @@ func (d *dnsSniffer) Read(p []byte) (int, error) {
 	if n > 0 {
 		// One Read is one datagram here (see netstack's spliceUDP), so the
 		// buffer holds exactly one complete DNS message - no framing needed.
-		learnFromResponse(p[:n], d.set)
+		if name, ips := parseAnswer(p[:n]); len(ips) > 0 {
+			d.learn(name, ips)
+		}
 	}
 	return n, err
 }
@@ -54,21 +66,26 @@ func (d *dnsSniffer) Close() error                { return d.inner.Close() }
 // the addresses attached to that alias, those addresses are still learned for
 // youtube.com, which is what the user meant.
 func learnFromResponse(msg []byte, set *DomainSet) {
+	if name, ips := parseAnswer(msg); len(ips) > 0 {
+		set.Learn(name, ips)
+	}
+}
+
+// parseAnswer returns the question name of one DNS response and the A/AAAA
+// addresses in its answer section (nil when it isn't a usable response).
+func parseAnswer(msg []byte) (string, []net.IP) {
 	var parser dnsmessage.Parser
 	header, err := parser.Start(msg)
 	if err != nil || !header.Response {
-		return
+		return "", nil
 	}
 	question, err := parser.Question()
 	if err != nil {
-		return
+		return "", nil
 	}
 	name := question.Name.String()
-	if !set.MatchesName(name) {
-		return
-	}
 	if err := parser.SkipAllQuestions(); err != nil {
-		return
+		return "", nil
 	}
 
 	var ips []net.IP
@@ -81,7 +98,7 @@ func learnFromResponse(msg []byte, set *DomainSet) {
 		case dnsmessage.TypeA:
 			r, err := parser.AResource()
 			if err != nil {
-				return
+				return "", nil
 			}
 			ip := make(net.IP, len(r.A))
 			copy(ip, r.A[:])
@@ -89,16 +106,16 @@ func learnFromResponse(msg []byte, set *DomainSet) {
 		case dnsmessage.TypeAAAA:
 			r, err := parser.AAAAResource()
 			if err != nil {
-				return
+				return "", nil
 			}
 			ip := make(net.IP, len(r.AAAA))
 			copy(ip, r.AAAA[:])
 			ips = append(ips, ip)
 		default:
 			if err := parser.SkipAnswer(); err != nil {
-				return
+				return "", nil
 			}
 		}
 	}
-	set.Learn(name, ips)
+	return name, ips
 }

@@ -8,6 +8,12 @@ const adBlockSupported = false
 
 func applyAdBlockPlatform(bool) {}
 
+// The same goes for "Российские сайты мимо VPN": phantomd's engine has it on
+// by default, and the switch is hidden.
+const domesticBypassSupported = false
+
+func applyDomesticBypassPlatform(bool) {}
+
 // applyRoutingPlatform hands the smart-VPN settings to phantomd, whose engine
 // the tunnel consults per flow. The returned channel closes once the service
 // has resolved the new list (or wasn't running - then there is no tunnel to

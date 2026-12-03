@@ -1092,8 +1092,13 @@ private fun NavIslandHost(hazeState: HazeState) {
 @Composable
 private fun navRing(shape: androidx.compose.ui.graphics.Shape): Modifier {
     val status by VpnStateHolder.state.collectAsState()
-    if (status.status != ConnectionStatus.CONNECTING) {
-        return Modifier.border(1.dp, Brush.linearGradient(BrandGradient), shape)
+    when (status.status) {
+        ConnectionStatus.CONNECTED ->
+            return Modifier.border(1.dp, Brush.linearGradient(BrandGradient), shape)
+        // Off (or failed): a quiet neutral gray, so colour means "on".
+        ConnectionStatus.IDLE, ConnectionStatus.ERROR ->
+            return Modifier.border(1.dp, Color.Gray.copy(alpha = 0.45f), shape)
+        ConnectionStatus.CONNECTING -> Unit
     }
     val spin = rememberInfiniteTransition(label = "navRing")
     val angle by spin.animateFloat(
@@ -1306,6 +1311,7 @@ private fun RelaysSection() {
     )
     KeepAliveTile()
     AdBlockTile()
+    DomesticBypassTile()
 
     run {
         Spacer(modifier = Modifier.height(12.dp))
@@ -1417,6 +1423,39 @@ private fun AdBlockTile() {
             checked = RoutingStore.adBlock,
             onCheckedChange = {
                 RoutingStore.setAdBlock(context, it)
+                PhantomVpnService.applyRoutingToActiveTunnel()
+            },
+        )
+    }
+}
+
+// "Российские сайты мимо VPN" - internal/routing/domestic.go. Live: the
+// running tunnel picks it up on the next connection.
+@Composable
+private fun DomesticBypassTile() {
+    val context = LocalContext.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 6.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                I18n.t("domestic"),
+                color = TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                I18n.t("domestic_hint"),
+                color = TextSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+            )
+        }
+        GradientSwitch(
+            checked = RoutingStore.domesticBypass,
+            onCheckedChange = {
+                RoutingStore.setDomesticBypass(context, it)
                 PhantomVpnService.applyRoutingToActiveTunnel()
             },
         )

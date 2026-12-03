@@ -103,6 +103,24 @@ func (a *App) SetAdBlock(on bool) {
 	applyAdBlockPlatform(on)
 }
 
+// GetDomesticBypass returns {"enabled":..,"supported":..} for the
+// "Российские сайты мимо VPN" switch.
+func (a *App) GetDomesticBypass() string {
+	data, _ := json.Marshal(struct {
+		Enabled   bool `json:"enabled"`
+		Supported bool `json:"supported"`
+	}{loadDomesticBypass(), domesticBypassSupported})
+	return string(data)
+}
+
+// SetDomesticBypass turns "Российские сайты мимо VPN" on or off - live: the
+// next connection already sees it.
+func (a *App) SetDomesticBypass(on bool) {
+	saveDomesticBypass(on)
+	applyDomesticBypassPlatform(on)
+	a.resetMisroutedFlows()
+}
+
 // ListRunningApps returns the programs running now, as a JSON array of
 // {name, path} sorted by name - the picker's "from running processes" list.
 // System processes (anything under the Windows folder) are left out.

@@ -308,7 +308,7 @@ func startConfig(configYAML string, tunFD int, mtu int, protector Protector) (*T
 		directDialer(protect),
 	)
 	inner.SetDNSObserver(func(stream io.ReadWriteCloser) io.ReadWriteCloser {
-		return routing.SniffDNS(stream, engine.Domains())
+		return engine.SniffDNS(stream)
 	})
 	// "Приложения под обход": see SetAppRouting.
 	inner.SetAppRouter(engine.TunnelApp)

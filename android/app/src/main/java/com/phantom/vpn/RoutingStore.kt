@@ -37,6 +37,7 @@ object RoutingStore {
     private const val AUTO_CONFIG_IDS_KEY = "auto_config_ids"
     private const val APPS_KEY = "smart_vpn_apps"
     private const val AD_BLOCK_KEY = "youtube_adblock"
+    private const val DOMESTIC_BYPASS_KEY = "domestic_bypass"
 
     /** A starting point, not a recommendation - trivially editable, and only
      *  ever used to seed the very first run so the list isn't an empty box
@@ -74,6 +75,10 @@ object RoutingStore {
 
     /** "Блокировать рекламу YouTube" - internal/routing/adblock.go. */
     var adBlock by mutableStateOf(false)
+        private set
+
+    /** "Российские сайты мимо VPN" - internal/routing/domestic.go. On by default. */
+    var domesticBypass by mutableStateOf(true)
         private set
 
     /**
@@ -115,6 +120,7 @@ object RoutingStore {
         autoConfigIds = decodeList(p.getString(AUTO_CONFIG_IDS_KEY, null))?.toSet() ?: emptySet()
         apps = decodeList(p.getString(APPS_KEY, null))?.toSet() ?: emptySet()
         adBlock = p.getBoolean(AD_BLOCK_KEY, false)
+        domesticBypass = p.getBoolean(DOMESTIC_BYPASS_KEY, true)
     }
 
     fun toggleApp(context: Context, packageName: String) {
@@ -126,6 +132,11 @@ object RoutingStore {
     fun setAdBlock(context: Context, value: Boolean) {
         adBlock = value
         prefs(context).edit().putBoolean(AD_BLOCK_KEY, value).apply()
+    }
+
+    fun setDomesticBypass(context: Context, value: Boolean) {
+        domesticBypass = value
+        prefs(context).edit().putBoolean(DOMESTIC_BYPASS_KEY, value).apply()
     }
 
     fun setSmartEnabled(context: Context, value: Boolean) {

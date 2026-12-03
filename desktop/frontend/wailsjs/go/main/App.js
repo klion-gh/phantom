@@ -58,6 +58,10 @@ export function GetAdBlock() {
   return window['go']['main']['App']['GetAdBlock']();
 }
 
+export function GetDomesticBypass() {
+  return window['go']['main']['App']['GetDomesticBypass']();
+}
+
 export function GetAppearance() {
   return window['go']['main']['App']['GetAppearance']();
 }
@@ -148,6 +152,10 @@ export function SelectRelay(arg1) {
 
 export function SetAdBlock(arg1) {
   return window['go']['main']['App']['SetAdBlock'](arg1);
+}
+
+export function SetDomesticBypass(arg1) {
+  return window['go']['main']['App']['SetDomesticBypass'](arg1);
 }
 
 export function SetAppearance(arg1, arg2) {
