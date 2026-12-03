@@ -30,15 +30,21 @@ var adDomains = []string{
 	"partnerad.l.doubleclick.net",
 }
 
-// Public resolvers that browsers upgrade to DNS-over-HTTPS by themselves when
-// they see them configured as the system's DNS (Chrome's "secure DNS:
-// automatic") - which is what the Windows client sets on its adapter. A query
-// sent that way never reaches the blocklist, so while blocking is on their
-// DoH/DoT ports are refused and the browser falls back to ordinary DNS.
+// The resolver the Windows client sets on its adapter (Cloudflare, both
+// addresses). Browsers upgrade a system resolver they know to DNS-over-HTTPS
+// by themselves (Chrome and Edge's "secure DNS: automatic"), and a query sent
+// that way reaches neither the ad blocklist nor the domestic bypass's DNS
+// sniffer - so their DoH/DoT ports are refused and the browser falls back to
+// ordinary DNS, which it does in that mode.
+//
+// Only these addresses: a browser set to a provider explicitly uses that
+// provider's own DoH name - Cloudflare's chrome/mozilla endpoints live on
+// other addresses and are untouched, while Google's dns.google is the very
+// 8.8.8.8 and refusing it would take that browser's internet down. Hence
+// Cloudflare on the adapter, and Google left alone.
 var dohResolvers = map[string]bool{
-	"1.1.1.1": true, "1.0.0.1": true, "8.8.8.8": true, "8.8.4.4": true,
+	"1.1.1.1": true, "1.0.0.1": true,
 	"2606:4700:4700::1111": true, "2606:4700:4700::1001": true,
-	"2001:4860:4860::8888": true, "2001:4860:4860::8844": true,
 }
 
 // SetAdBlock turns ad blocking on or off.
@@ -67,14 +73,10 @@ func (e *Engine) BlockFlow(network, target string) bool {
 	return e.adBlock.Load() && IsPublicDoH(network, target)
 }
 
-// IsPublicDoH reports whether a flow is DoH/DoT to one of dohResolvers.
-//
-// Deliberately not refused for the domestic bypass, though names resolved
-// that way never reach its DNS sniffer (so in such a browser Russian sites
-// keep riding the tunnel): a browser or phone the user set to one of these
-// providers explicitly doesn't fall back to plain DNS, and refusing it would
-// take their whole internet down with a switch that is on by default. Ad
-// blocking is opt-in, which is why it may.
+// IsPublicDoH reports whether a flow is DoH/DoT to one of dohResolvers. The
+// Windows client also refuses it while the domestic bypass is on (see
+// desktop/routing_windows.go): names a browser resolved over DoH never reach
+// the sniffer, and Russian sites would keep riding the tunnel.
 func IsPublicDoH(network, target string) bool {
 	if network != "tcp" && network != "udp" {
 		return false

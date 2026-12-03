@@ -75,7 +75,7 @@ func NewKeepAlive(listener KeepAliveListener) *KeepAlive {
 		},
 		Config: func(ctx context.Context, yaml string) (int64, error) {
 			return linkguard.Bound(ctx, func() (int64, error) {
-				r, err := pingVia(yaml, pingcheck.Internet)
+				r, err := checkVia(yaml, pingcheck.Internet)
 				return r.LatencyMs, err
 			})
 		},

@@ -55,7 +55,10 @@ func installRouting(inner *netstack.Tunnel, physicalIfIndex uint32, haveIfIndex 
 	}
 	inner.SetRouting(
 		func(network, target string) netstack.RouteDecision {
-			if engine.BlockFlow(network, target) {
+			// DoH to the adapter's own resolver is refused for the domestic
+			// bypass as well as for ad blocking: the browser falls back to
+			// ordinary DNS, which the bypass sees - see dohResolvers.
+			if engine.BlockFlow(network, target) || engine.DomesticBypass() && routing.IsPublicDoH(network, target) {
 				return netstack.RouteBlock
 			}
 			if engine.ShouldTunnel(network, target) {
@@ -78,8 +81,8 @@ func installRouting(inner *netstack.Tunnel, physicalIfIndex uint32, haveIfIndex 
 	inner.SetDiagExtra(engine.DiagFields)
 	// Split DNS - see internal/netstack/splitdns.go: listed names ride the
 	// tunnel only; the rest ride it too, and go out the physical interface to
-	// the public resolver Windows asked (1.1.1.1/8.8.8.8, set on the tunnel
-	// adapter) only if the tunnel doesn't answer. The network's own resolver
+	// the public resolver Windows asked (Cloudflare's two addresses, set on the
+	// tunnel adapter) only if the tunnel doesn't answer. The network's own resolver
 	// is never asked.
 	inner.SetDNSRouter(func(qname string) netstack.RouteDecision {
 		if engine.BlockDNSQuery(qname) {

@@ -258,6 +258,7 @@ func startWindows(configYAML, exitYAML string, onNetworkChanged func()) (*WinTun
 			return nil, &chainExitError{fmt.Errorf("exit through %s: %w", cfg.Domain, err)}
 		}
 		w.entryPool, w.entryDomain = pool, cfg.Domain
+		currentEntry.Store(&entryRef{pool: pool, domain: cfg.Domain})
 		w.pool, pool, mux = exitPool, exitPool, exitMux
 		log.Printf("chain: entering via %s, leaving via %s", cfg.Domain, exitDomain)
 	}
@@ -384,6 +385,9 @@ func (w *WinTunnel) Stop() {
 		w.pool.Close()
 	}
 	if w.entryPool != nil {
+		if e := currentEntry.Load(); e != nil && e.pool == w.entryPool {
+			currentEntry.CompareAndSwap(e, nil)
+		}
 		w.entryPool.Close()
 	}
 	if w.inner != nil {
@@ -575,7 +579,12 @@ func configureInterface(ifaceName string) error {
 		// browser tab after the tunnel itself already reported connected -
 		// this is the fix for that.
 		{"netsh", "interface", "ip", "set", "dns", "name=" + ifaceName, "static", "1.1.1.1", "validate=no"},
-		{"netsh", "interface", "ip", "add", "dns", "name=" + ifaceName, "8.8.8.8", "index=2", "validate=no"},
+		//
+		// Both from one provider, Cloudflare: their DoH is refused while ad
+		// blocking or the domestic bypass is on so the browser falls back
+		// to plain DNS (see routing.dohResolvers), and Google's 8.8.8.8 is
+		// also what a browser set to Google explicitly talks DoH to.
+		{"netsh", "interface", "ip", "add", "dns", "name=" + ifaceName, "1.0.0.1", "index=2", "validate=no"},
 		// Windows' actual route preference is (route metric + interface metric),
 		// not the route metric alone. A fresh Wintun adapter's automatic interface
 		// metric can outrank a fast physical NIC, so the 0.0.0.0/0 route added

@@ -40,6 +40,14 @@ type Options struct {
 	// could look reachable through a live one, and every latency would carry
 	// the current server's round trip on top.
 	ProtectFD func(fd int) bool
+
+	// DialVia, if set, reaches the server through another one instead of
+	// directly: see transport.TLSClientConfig.DialVia (chain.Via of the
+	// running tunnel's entry). The server's own endpoints are used, never its
+	// relay - the entry server connects to it, not this device. A server
+	// whose address is blocked from here still works as an exit, and only a
+	// check made this way can tell.
+	DialVia func(ctx context.Context, addr string) (net.Conn, error)
 }
 
 // Ping resolves configYAML's server address and performs one full disguised
@@ -110,6 +118,9 @@ func probe(configYAML string, opts Options, then func(net.Conn, *protocol.Sessio
 		RelayDomain: cfg.RelayDomain(),
 	}
 	resolver := resolverFor(opts.ProtectFD)
+	if opts.DialVia != nil {
+		return probeVia(cfg, tlsCfg, opts.DialVia, then)
+	}
 
 	// Try each configured endpoint in order and report the first that responds -
 	// so the tile shows "up" (and that reachable endpoint's IP/latency) as long
@@ -168,6 +179,40 @@ func probe(configYAML string, opts Options, then func(net.Conn, *protocol.Sessio
 		return Result{IP: ip, LatencyMs: latency.Milliseconds()}, nil
 	}
 
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no endpoints configured")
+	}
+	return Result{}, lastErr
+}
+
+// probeVia is probe through another server: the entry dials the endpoints,
+// so nothing is resolved or dialed from here. The IP reported is the
+// endpoint's host, resolved for display only.
+func probeVia(cfg *config.ClientConfig, tlsCfg *transport.TLSClientConfig, dialVia func(context.Context, string) (net.Conn, error), then func(net.Conn, *protocol.SessionCrypto) error) (Result, error) {
+	tlsCfg.RelayDomain = ""
+	tlsCfg.DialVia = dialVia
+	var lastErr error
+	for _, endpoint := range cfg.DirectServerList() {
+		tlsCfg.ServerAddr = endpoint
+		dialCtx, dialCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		start := time.Now()
+		conn, crypto, err := transport.Dial(dialCtx, tlsCfg)
+		dialCancel()
+		if err != nil {
+			lastErr = fmt.Errorf("handshake via entry: %w", err)
+			continue
+		}
+		if then != nil {
+			if err := then(conn, crypto); err != nil {
+				conn.Close()
+				lastErr = fmt.Errorf("through the server via entry: %w", err)
+				continue
+			}
+		}
+		latency := time.Since(start)
+		conn.Close()
+		return Result{IP: serverIP(resolverFor(nil), []string{endpoint}), LatencyMs: latency.Milliseconds()}, nil
+	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no endpoints configured")
 	}
@@ -234,4 +279,32 @@ func PingRelay(addr string, opts Options) (Result, error) {
 	latency := time.Since(start)
 	conn.Close()
 	return Result{IP: ip.String(), LatencyMs: latency.Milliseconds()}, nil
+}
+
+// FirstOK runs the checks at once and returns the first that succeeds, or,
+// if none does, the first one's error - the path that is normally tried.
+func FirstOK(checks ...func() (Result, error)) (Result, error) {
+	type out struct {
+		i   int
+		r   Result
+		err error
+	}
+	ch := make(chan out, len(checks))
+	for i, c := range checks {
+		go func(i int, c func() (Result, error)) {
+			r, err := c()
+			ch <- out{i, r, err}
+		}(i, c)
+	}
+	var firstErr error
+	for range checks {
+		o := <-ch
+		if o.err == nil {
+			return o.r, nil
+		}
+		if o.i == 0 || firstErr == nil {
+			firstErr = o.err
+		}
+	}
+	return Result{}, firstErr
 }

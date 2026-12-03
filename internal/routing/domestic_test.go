@@ -140,3 +140,17 @@ func TestDomesticAddressesOutliveTheEngine(t *testing.T) {
 		t.Error("one engine's switch must not turn off another's")
 	}
 }
+
+// Only the resolver the Windows adapter is given counts as public DoH:
+// Google's is what a browser set to Google explicitly talks DoH to.
+func TestPublicDoHIsTheAdapterResolverOnly(t *testing.T) {
+	for target, want := range map[string]bool{
+		"1.1.1.1:443": true, "1.0.0.1:853": true, "[2606:4700:4700::1111]:443": true,
+		"8.8.8.8:443": false, "8.8.4.4:443": false, "162.159.61.3:443": false,
+		"1.1.1.1:53": false,
+	} {
+		if got := IsPublicDoH("tcp", target); got != want {
+			t.Errorf("%s: %v, want %v", target, got, want)
+		}
+	}
+}

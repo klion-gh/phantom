@@ -43,6 +43,10 @@ func checkDirect() error {
 	return err
 }
 
+// probeConfig is the auto-selector's probe. There is no entry and exit split
+// on Linux yet, so it is just pingConfig.
+func probeConfig(configYAML string) (pingcheck.Result, error) { return pingConfig(configYAML) }
+
 func checkConfigInternet(configYAML string) (int64, error) {
 	r, err := relaypath.Ping(configYAML, withRelaySetting(configYAML), func(y string) (pingcheck.Result, error) {
 		ms, err := checkConfigOnce(y)
