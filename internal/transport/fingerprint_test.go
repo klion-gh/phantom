@@ -129,3 +129,48 @@ func TestHandshakeGateHonoursContext(t *testing.T) {
 		t.Fatal("expected the wait to end with the context")
 	}
 }
+
+// The budget: past three handshakes to one SNI in the window, the next waits
+// until the oldest has left it; another SNI has its own budget.
+func TestHandshakeGateBudgetPerWindow(t *testing.T) {
+	g := newGate(3, 300*time.Millisecond)
+	ctx := context.Background()
+	start := time.Now()
+	for i := 0; i < 3; i++ {
+		if err := g.wait(ctx, "a.example", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if time.Since(start) > 100*time.Millisecond {
+		t.Fatal("the first three handshakes should not wait")
+	}
+	if err := g.wait(ctx, "b.example", 0); err != nil || time.Since(start) > 100*time.Millisecond {
+		t.Fatal("another SNI was held up by this one's budget")
+	}
+	if err := g.wait(ctx, "a.example", 0); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 300*time.Millisecond {
+		t.Fatalf("the fourth handshake went out after %v, inside the window", elapsed)
+	}
+}
+
+// A waiter that gives up returns its slot to the budget.
+func TestHandshakeGateReleasesAbandonedSlot(t *testing.T) {
+	g := newGate(1, time.Hour)
+	ctx := context.Background()
+	if err := g.wait(ctx, "a.example", 0); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if err := g.wait(short, "a.example", 0); err == nil {
+		t.Fatal("expected the second handshake to wait out the hour")
+	}
+	g.mu.Lock()
+	n := len(g.starts["a.example"])
+	g.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("abandoned slot kept: %d reservations", n)
+	}
+}

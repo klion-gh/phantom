@@ -24,8 +24,8 @@ android {
         applicationId = "com.phantom.vpn"
         minSdk = 24
         targetSdk = 34
-        versionCode = 55
-        versionName = "2.8.7"
+        versionCode = 56
+        versionName = "2.8.8"
     }
 
     signingConfigs {

@@ -494,6 +494,18 @@ function refreshTileStatuses() {
     toggle.disabled = cls === 'connecting';
     card.classList.toggle('connected', cls === 'connected');
   }
+  renderNavRing();
+}
+
+// The nav island's outline follows the tunnel: running while connecting or
+// reconnecting, a steady ring once connected, nothing when off.
+let tunnelReconnecting = false;
+function renderNavRing() {
+  const nav = document.querySelector('.bottom-nav');
+  if (!nav) return;
+  const connecting = pendingConnectId !== null || (tunnelReconnecting && currentStatus.connected);
+  nav.classList.toggle('connecting', connecting);
+  nav.classList.toggle('connected', !connecting && currentStatus.connected && currentStatus.alive !== false);
 }
 
 // Go's own Connect() is bounded (dial/handshake deadlines - see
@@ -548,6 +560,7 @@ async function toggleConnection(config) {
 async function refreshStatus() {
   try {
     currentStatus = JSON.parse(await Status());
+    if (currentStatus.alive === true || !currentStatus.connected) tunnelReconnecting = false;
   } catch (e) {
     console.error(e);
   }
@@ -933,6 +946,8 @@ if (window.runtime) {
   });
   // The extension changed the site list: show it.
   window.runtime.EventsOn('routing:changed', () => reloadRoutingState());
+  // Saved configs were moved from port 8443 to 443 (portmigrate.go).
+  window.runtime.EventsOn('configs:changed', () => reloadConfigs());
   // The extension asked to turn Умный VPN on or off: exactly what the toggle
   // does, including its refusal while another mode holds the tunnel.
   window.runtime.EventsOn('bridge:smart', (enabled) => {
@@ -1159,6 +1174,8 @@ if (window.runtime) {
   // disconnected-then-reconnected transition on the tile itself, this banner
   // just explains *why* rather than leaving it looking like a random drop.
   window.runtime.EventsOn('tunnel:reconnecting', () => {
+    tunnelReconnecting = true;
+    renderNavRing();
     updateBanner.textContent = t('reconnecting');
     updateBanner.classList.remove('hidden');
     setTimeout(() => updateBanner.classList.add('hidden'), 4000);

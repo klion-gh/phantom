@@ -1262,6 +1262,47 @@ textarea::placeholder { color: var(--text-muted); }
         inset 0 1px 0 color-mix(in srgb, #fff 9%, transparent);
     z-index: 5;
 }
+/* The island's outline shows the connection: a ring in the brand gradient
+   while connected, a highlight running round it while connecting (the same
+   mask-composite ::before ring as .config-card.connected). Idle: none. */
+@property --nav-ring-angle {
+    syntax: '<angle>';
+    initial-value: 0deg;
+    inherits: false;
+}
+.bottom-nav::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--brand-gradient);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 300ms ease;
+    pointer-events: none;
+}
+.bottom-nav.connected::before { opacity: 1; }
+.bottom-nav.connecting::before {
+    opacity: 1;
+    padding: 1.5px;
+    background: conic-gradient(from var(--nav-ring-angle),
+        transparent 0deg,
+        color-mix(in srgb, var(--primary) 25%, transparent) 90deg,
+        var(--primary) 200deg,
+        var(--accent) 300deg,
+        transparent 360deg);
+    animation: nav-ring-spin 1.4s linear infinite;
+}
+@keyframes nav-ring-spin {
+    to { --nav-ring-angle: 360deg; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .bottom-nav.connecting::before { animation: nav-ring-pulse 1.4s ease-in-out infinite alternate; background: var(--brand-gradient); }
+    @keyframes nav-ring-pulse { from { opacity: 0.25; } to { opacity: 1; } }
+}
 .nav-item {
     background: transparent;
     border: none;

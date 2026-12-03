@@ -68,6 +68,7 @@ func (a *App) startup(ctx context.Context) {
 		log.Printf("adopted the running tunnel for config %s", id)
 	}
 	syncSelector()
+	go a.migrateLegacyPorts()
 	a.syncKeepAlive()
 	startBrowserBridgeIfEnabled(a)
 

@@ -130,3 +130,20 @@ func PingRelay(addr string) (string, error) {
 	}
 	return string(data), nil
 }
+
+// MigratePort returns configYAML moved from port 8443 to 443 when the server
+// has answered a real handshake on 443 - "" when there is nothing to move or
+// the server didn't answer there (it may listen on 8443 alone), so the caller
+// keeps the config as it is. See internal/config/port.go.
+func MigratePort(configYAML string) string {
+	next, changed, err := config.WithPreferredPort(configYAML)
+	if err != nil || !changed {
+		return ""
+	}
+	if _, err := pingVia(next, pingcheck.PingWith); err != nil {
+		diag.Event(diag.CatVPN, "portStay", "err", err.Error())
+		return ""
+	}
+	diag.Event(diag.CatVPN, "portMoved", "to", config.PreferredPort)
+	return next
+}

@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -103,6 +104,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
+import mobile.Mobile
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -531,6 +533,24 @@ private fun PhantomApp(
             ConfigStore.setPlace(context, cfg.id, geo.city, geo.provider)
         }
         refreshConfigs()
+    }
+
+    // Saved configs still on port 8443 move to 443 - only once the server has
+    // answered a real handshake there (Mobile.migratePort returns "" otherwise:
+    // a server someone set up themselves may listen on 8443 alone). Once per
+    // launch, well after the burst of handshakes at start.
+    LaunchedEffect(Unit) {
+        delay(20_000)
+        var moved = false
+        for (cfg in ConfigStore.loadAll(context)) {
+            if (!cfg.yaml.contains(":8443")) continue
+            val next = withContext(Dispatchers.IO) { runCatching { Mobile.migratePort(cfg.yaml) }.getOrDefault("") }
+            if (next.isBlank()) continue
+            ConfigStore.update(context, cfg.id, next)
+            moved = true
+            delay(2_000)
+        }
+        if (moved) refreshConfigs()
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -1053,13 +1073,61 @@ private fun NavIslandHost(hazeState: HazeState) {
                     else Modifier.background(Surface.copy(alpha = 0.85f)),
                 )
                 // The same gradient outline a connected config tile wears,
-                // in the active palette's colours.
-                .border(1.dp, Brush.linearGradient(BrandGradient), shape)
+                // in the active palette's colours - and while connecting, a
+                // highlight running round it (navRing).
+                .then(navRing(shape))
                 .padding(horizontal = 6.dp, vertical = 4.dp),
         ) {
             content()
         }
     }
+}
+
+/**
+ * The island's outline shows the connection. Steady brand gradient normally;
+ * while the tunnel is connecting (or reconnecting) a bright stretch of the
+ * gradient runs round a faint ring instead - the same idea as a spinner, on
+ * something that is always on screen.
+ */
+@Composable
+private fun navRing(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    val status by VpnStateHolder.state.collectAsState()
+    if (status.status != ConnectionStatus.CONNECTING) {
+        return Modifier.border(1.dp, Brush.linearGradient(BrandGradient), shape)
+    }
+    val spin = rememberInfiniteTransition(label = "navRing")
+    val angle by spin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "navRingAngle",
+    )
+    val primary = Primary
+    val accent = Accent
+    val comet = remember(angle, primary, accent) {
+        object : androidx.compose.ui.graphics.ShaderBrush() {
+            override fun createShader(size: androidx.compose.ui.geometry.Size): android.graphics.Shader {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val shader = android.graphics.SweepGradient(
+                    cx, cy,
+                    intArrayOf(
+                        Color.Transparent.toArgb(),
+                        primary.copy(alpha = 0.25f).toArgb(),
+                        primary.toArgb(),
+                        accent.toArgb(),
+                        Color.Transparent.toArgb(),
+                    ),
+                    floatArrayOf(0f, 0.25f, 0.55f, 0.83f, 1f),
+                )
+                shader.setLocalMatrix(android.graphics.Matrix().apply { setRotate(angle, cx, cy) })
+                return shader
+            }
+        }
+    }
+    return Modifier
+        .border(1.dp, Brush.linearGradient(BrandGradient.map { it.copy(alpha = 0.25f) }), shape)
+        .border(1.5.dp, comet, shape)
 }
 
 @Composable

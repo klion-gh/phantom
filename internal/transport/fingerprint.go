@@ -88,13 +88,35 @@ func getFingerprint(name string) (utls.ClientHelloID, error) {
 // probe round, all right after a network change.
 const handshakeSpacing = 500 * time.Millisecond
 
-var handshakeGate = &gate{next: map[string]time.Time{}}
+// handshakeBudget is the most TLS handshakes to one SNI this process starts in
+// handshakeWindow. The reverse-engineered rule (Teplitsa #52, Osetrov): a TLS
+// connection is frozen for 120 s when a suspicious subnet and fingerprint
+// come together with more than three attempts to one SNI within 60 seconds.
+// Spacing alone doesn't keep under that: connecting can take one handshake
+// through the relay, one direct, the pool's second connection, plus pings,
+// probe rounds and retries - all spaced, and still five or six in a minute.
+// So past three, the next one waits for the oldest to leave the window.
+const (
+	handshakeBudget = 3
+	handshakeWindow = 60 * time.Second
+)
+
+var handshakeGate = newGate(handshakeBudget, handshakeWindow)
 
 var spacedLog = diag.NewLimiter(5, time.Minute)
 
 type gate struct {
 	mu   sync.Mutex
 	next map[string]time.Time
+
+	// budget handshakes per window to one key; 0 means no such limit.
+	budget int
+	window time.Duration
+	starts map[string][]time.Time // reserved start times still in the window
+}
+
+func newGate(budget int, window time.Duration) *gate {
+	return &gate{next: map[string]time.Time{}, budget: budget, window: window, starts: map[string][]time.Time{}}
 }
 
 // waitHandshakeTurn blocks until a handshake to sni may start, reserving the
@@ -111,12 +133,36 @@ func (g *gate) wait(ctx context.Context, key string, spacing time.Duration) erro
 	if at.Before(now) {
 		at = now
 	}
+	if g.budget > 0 {
+		if g.starts == nil {
+			g.starts = map[string][]time.Time{}
+		}
+		// Reservations are in time order: the one budget places back is
+		// the one this slot has to wait out.
+		kept := g.starts[key][:0]
+		for _, t := range g.starts[key] {
+			if t.After(now.Add(-g.window)) {
+				kept = append(kept, t)
+			}
+		}
+		if n := len(kept); n >= g.budget {
+			if free := kept[n-g.budget].Add(g.window); free.After(at) {
+				at = free.Add(time.Duration(rand.IntN(2000)) * time.Millisecond)
+			}
+		}
+		g.starts[key] = append(kept, at)
+	}
 	g.next[key] = at.Add(spacing)
 	// Entries only matter within one spacing window; drop stale ones so the
 	// map can't grow with every server ever dialed.
 	for k, t := range g.next {
 		if t.Before(now) {
 			delete(g.next, k)
+		}
+	}
+	for k, ts := range g.starts {
+		if len(ts) == 0 || ts[len(ts)-1].Before(now.Add(-g.window)) {
+			delete(g.starts, k)
 		}
 	}
 	g.mu.Unlock()
@@ -134,6 +180,21 @@ func (g *gate) wait(ctx context.Context, key string, spacing time.Duration) erro
 	case <-timer.C:
 		return nil
 	case <-ctx.Done():
+		// A caller that gave up hands its slot back, so a ping that
+		// timed out in the queue doesn't use up the minute's budget.
+		g.release(key, at)
 		return ctx.Err()
+	}
+}
+
+func (g *gate) release(key string, at time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ts := g.starts[key]
+	for i, t := range ts {
+		if t.Equal(at) {
+			g.starts[key] = append(ts[:i:i], ts[i+1:]...)
+			return
+		}
 	}
 }
