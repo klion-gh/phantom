@@ -41,3 +41,6 @@ Thumbs.db
 # flowlab recordings and reports (tools/flowlab)
 tools/flowlab/out/
 /decoys/
+
+# Client configs of live servers, handed out to users (secrets)
+configs/*.client.yaml
