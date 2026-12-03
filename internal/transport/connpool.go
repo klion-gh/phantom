@@ -121,7 +121,9 @@ func (p *ConnPool) Get(ctx context.Context) (*tunnel.Multiplexer, error) {
 		p.conns = p.conns[:0]
 	}
 
-	pc, err := p.newConn(ctx)
+	// No connection at all: the tunnel is down, so this handshake doesn't
+	// wait for the per-SNI budget (see WithForegroundHandshake).
+	pc, err := p.newConn(WithForegroundHandshake(ctx))
 	if err != nil {
 		return nil, err
 	}

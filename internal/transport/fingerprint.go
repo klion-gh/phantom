@@ -103,6 +103,25 @@ const (
 
 var handshakeGate = newGate(handshakeBudget, handshakeWindow)
 
+// The budget holds back what can wait: a second pool connection, rotation,
+// pings, probe rounds. A handshake made because the tunnel has no connection
+// at all - the user pressed connect, or the network came back - goes ahead
+// after the spacing alone (it still counts against the budget, pushing the
+// background ones further out): making someone wait a minute for the VPN to
+// come up would cost more than it hides.
+type foregroundKey struct{}
+
+// WithForegroundHandshake marks ctx's handshakes as ones the tunnel is down
+// for - see above.
+func WithForegroundHandshake(ctx context.Context) context.Context {
+	return context.WithValue(ctx, foregroundKey{}, true)
+}
+
+func isForegroundHandshake(ctx context.Context) bool {
+	v, _ := ctx.Value(foregroundKey{}).(bool)
+	return v
+}
+
 var spacedLog = diag.NewLimiter(5, time.Minute)
 
 type gate struct {
@@ -145,7 +164,7 @@ func (g *gate) wait(ctx context.Context, key string, spacing time.Duration) erro
 				kept = append(kept, t)
 			}
 		}
-		if n := len(kept); n >= g.budget {
+		if n := len(kept); n >= g.budget && !isForegroundHandshake(ctx) {
 			if free := kept[n-g.budget].Add(g.window); free.After(at) {
 				at = free.Add(time.Duration(rand.IntN(2000)) * time.Millisecond)
 			}

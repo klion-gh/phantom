@@ -174,3 +174,26 @@ func TestHandshakeGateReleasesAbandonedSlot(t *testing.T) {
 		t.Fatalf("abandoned slot kept: %d reservations", n)
 	}
 }
+
+// A handshake the tunnel is down for doesn't wait for the budget, but counts
+// against it.
+func TestHandshakeGateForegroundSkipsBudget(t *testing.T) {
+	g := newGate(1, time.Hour)
+	ctx := context.Background()
+	if err := g.wait(ctx, "a.example", 0); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := g.wait(WithForegroundHandshake(ctx), "a.example", 0); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > 100*time.Millisecond {
+		t.Fatal("a foreground handshake waited for the budget")
+	}
+	g.mu.Lock()
+	n := len(g.starts["a.example"])
+	g.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("foreground handshake not counted: %d", n)
+	}
+}
