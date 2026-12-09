@@ -66,6 +66,14 @@ func main() {
 		log.Fatalf("open console.json: %v", err)
 	}
 	a := &app{configsPath: *configsPath, store: st, historyPath: findHistory(*historyPath)}
+	// The board comes from the checkout HISTORY.md is in - see store.tasksPath.
+	if a.historyPath != "" {
+		tasks := filepath.Join(filepath.Dir(a.historyPath), "cmd", "console", "tasks.json")
+		if err := st.useRepoTasks(tasks); err != nil {
+			log.Fatalf("tasks: %v", err)
+		}
+		log.Printf("board: %s", tasks)
+	}
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {

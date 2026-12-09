@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -87,6 +89,14 @@ type store struct {
 	mu   sync.Mutex
 	path string
 	st   state
+
+	// tasksPath is the repository's cmd/console/tasks.json when the console
+	// runs from a checkout: the board is read from it at start and every
+	// change is written back to it, so the board travels with git - another
+	// machine or session sees what was last committed, not what its own
+	// console.json was seeded with long ago. "" outside a checkout: the board
+	// lives in console.json alone.
+	tasksPath string
 }
 
 func openStore(path string) (*store, error) {
@@ -245,11 +255,11 @@ func (s *store) putTask(t Task) error {
 	for i := range s.st.Tasks {
 		if s.st.Tasks[i].ID == t.ID {
 			s.st.Tasks[i] = t
-			return s.saveLocked()
+			return s.saveTasksLocked()
 		}
 	}
 	s.st.Tasks = append(s.st.Tasks, t)
-	return s.saveLocked()
+	return s.saveTasksLocked()
 }
 
 func (s *store) deleteTask(id string) error {
@@ -262,5 +272,64 @@ func (s *store) deleteTask(id string) error {
 		}
 	}
 	s.st.Tasks = kept
+	return s.saveTasksLocked()
+}
+
+// useRepoTasks makes the repository's tasks.json the board (see tasksPath).
+// A missing file leaves things as they are.
+func (s *store) useRepoTasks(path string) error {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var tasks []Task
+	if err := json.Unmarshal(data, &tasks); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Tasks, s.tasksPath = tasks, path
 	return s.saveLocked()
+}
+
+// saveTasksLocked saves after a change to the board: console.json, and the
+// repository's tasks.json when there is one. Caller holds mu.
+func (s *store) saveTasksLocked() error {
+	if err := s.saveLocked(); err != nil {
+		return err
+	}
+	if s.tasksPath == "" {
+		return nil
+	}
+	data, err := marshalTasks(s.st.Tasks)
+	if err != nil {
+		return err
+	}
+	tmp := s.tasksPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.tasksPath)
+}
+
+// marshalTasks is tasks.json's format: indented, Cyrillic and quotes as they
+// are, a trailing newline.
+func marshalTasks(tasks []Task) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if tasks == nil {
+		tasks = []Task{}
+	}
+	if err := enc.Encode(tasks); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
