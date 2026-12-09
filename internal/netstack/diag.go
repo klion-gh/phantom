@@ -34,9 +34,12 @@ const (
 type flowStats struct {
 	tcpTunnel, tcpDirect, udpTunnel, udpDirect atomic.Int64
 
-	directFail     atomic.Int64 // direct dial failed; the flow fell back to the tunnel
-	tunnelOpenFail atomic.Int64 // opening a stream in the tunnel failed; the flow was dropped
-	noSession      atomic.Int64 // no live session to open a stream on; the flow was dropped
+	directFail atomic.Int64 // direct dial failed; the flow fell back to the tunnel
+	// "Приложения мимо VPN" UDP (bypass.go): packets from peers the app
+	// hadn't sent to, written to the device - and ones that couldn't be.
+	coneInjected, coneInjectFail atomic.Int64
+	tunnelOpenFail               atomic.Int64 // opening a stream in the tunnel failed; the flow was dropped
+	noSession                    atomic.Int64 // no live session to open a stream on; the flow was dropped
 
 	dnsQueries, dnsAnswers, dnsUnanswered atomic.Int64
 	// Split DNS (splitdns.go): where each query went, and how many direct
@@ -248,6 +251,7 @@ func (t *Tunnel) runSummaries(stop <-chan struct{}) {
 			tcpT, tcpD := swap(&s.tcpTunnel), swap(&s.tcpDirect)
 			udpT, udpD := swap(&s.udpTunnel), swap(&s.udpDirect)
 			dirFail, openFail, noSess := swap(&s.directFail), swap(&s.tunnelOpenFail), swap(&s.noSession)
+			coneIn, coneFail := swap(&s.coneInjected), swap(&s.coneInjectFail)
 			dnsQ, dnsA, dnsU := swap(&s.dnsQueries), swap(&s.dnsAnswers), swap(&s.dnsUnanswered)
 			dnsDir, dnsTun, dnsFb := swap(&s.dnsViaDirect), swap(&s.dnsViaTunnel), swap(&s.dnsDirectFallback)
 			dnsSum, dnsCnt, dnsMax := swap(&s.dnsLatSumMs), swap(&s.dnsLatCount), swap(&s.dnsLatMaxMs)
@@ -278,6 +282,9 @@ func (t *Tunnel) runSummaries(stop <-chan struct{}) {
 				"directTTFBms", avg(dirSum, dirCnt), "directUnanswered", dirU,
 				"directFail", dirFail, "tunnelOpenFail", openFail, "noSession", noSess,
 				"upKB", (up - lastUp) / 1024, "downKB", (down - lastDown) / 1024,
+			}
+			if coneIn+coneFail > 0 {
+				fields = append(fields, "coneInjected", coneIn, "coneInjectFail", coneFail)
 			}
 			lastUp, lastDown = up, down
 			if session != nil {

@@ -107,6 +107,8 @@ export function SetRelayGeo(arg1:string,arg2:string,arg3:string,arg4:string,arg5
 
 export function SetSmartApps(arg1:string):Promise<void>;
 
+export function SetSmartExclude(arg1:boolean):Promise<void>;
+
 export function SetSmartConfigs(arg1:string):Promise<void>;
 
 export function SetSmartEnabled(arg1:boolean):Promise<void>;

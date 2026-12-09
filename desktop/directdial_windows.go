@@ -62,6 +62,25 @@ func dialDirect(network, target string, physicalIfIndex uint32) (net.Conn, error
 	return dialer.DialContext(context.Background(), network, target)
 }
 
+// listenDirectUDP4 opens an unconnected IPv4 UDP socket bound to
+// physicalIfIndex - the outside socket of a "Приложения мимо VPN" cone (see
+// internal/netstack/bypass.go), sending to any address around the tunnel.
+func listenDirectUDP4(physicalIfIndex uint32) (net.PacketConn, error) {
+	lc := net.ListenConfig{
+		Control: func(_, _ string, c syscall.RawConn) error {
+			var ctrlErr error
+			err := c.Control(func(fd uintptr) {
+				ctrlErr = windows.SetsockoptInt(windows.Handle(fd), windows.IPPROTO_IP, ipUnicastIF, int(hostToNetworkIfIndex(physicalIfIndex)))
+			})
+			if err != nil {
+				return err
+			}
+			return ctrlErr
+		},
+	}
+	return lc.ListenPacket(context.Background(), "udp4", "0.0.0.0:0")
+}
+
 // hostToNetworkIfIndex byte-swaps the interface index the way IP_UNICAST_IF
 // expects it (as if it were a 4-byte network-order value, matching htonl) -
 // documented Windows behavior for this particular option, unlike most other

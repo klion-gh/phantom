@@ -14,6 +14,11 @@ const domesticBypassSupported = false
 
 func applyDomesticBypassPlatform(bool) {}
 
+// "Всё, кроме исключений" isn't in phantomd yet: Linux keeps "only these".
+func applySmartExcludePlatform(bool) {}
+
+const smartExcludeSupported = false
+
 // applyRoutingPlatform hands the smart-VPN settings to phantomd, whose engine
 // the tunnel consults per flow. The returned channel closes once the service
 // has resolved the new list (or wasn't running - then there is no tunnel to

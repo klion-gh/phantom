@@ -564,14 +564,22 @@ private fun PhantomApp(
                     RoutingStore.markSitesDirty()
                 },
             ) }
-            Screen.APPS -> Box(Modifier.systemBarsPadding()) { AppPickerScreen(
-                onBack = { screen = Screen.MAIN },
-                onToggle = { pkg ->
-                    RoutingStore.toggleApp(context, pkg)
-                    PhantomVpnService.applyRoutingToActiveTunnel()
-                    PhantomVpnService.resetMisroutedFlows()
-                },
-            ) }
+            Screen.APPS -> Box(Modifier.systemBarsPadding()) {
+                // An excluded app is left out when the tunnel is built, so
+                // picking several rebuilds it once, on the way back.
+                val disallowedBefore = remember { RoutingStore.disallowedApps() }
+                AppPickerScreen(
+                    onBack = {
+                        screen = Screen.MAIN
+                        RoutingController.applyAppChange(context, disallowedBefore)
+                    },
+                    onToggle = { pkg ->
+                        RoutingStore.toggleApp(context, pkg)
+                        PhantomVpnService.applyRoutingToActiveTunnel()
+                        PhantomVpnService.resetMisroutedFlows()
+                    },
+                )
+            }
             Screen.SETTINGS -> Box(Modifier.systemBarsPadding()) {
                 SettingsScreen(
                     onBack = { screen = Screen.MAIN },
@@ -664,8 +672,16 @@ private fun PhantomApp(
                 onOpenPopular = { screen = Screen.POPULAR_RESOURCES },
                 onOpenApps = { screen = Screen.APPS },
                 onRemoveApp = { pkg ->
+                    val before = RoutingStore.disallowedApps()
                     RoutingStore.toggleApp(context, pkg)
-                    PhantomVpnService.applyRoutingToActiveTunnel()
+                    RoutingController.applyAppChange(context, before)
+                },
+                onSetSmartExclude = { exclude ->
+                    if (exclude != RoutingStore.smartExclude) {
+                        val before = RoutingStore.disallowedApps()
+                        RoutingStore.setSmartExclude(context, exclude)
+                        RoutingController.applyAppChange(context, before)
+                    }
                 },
                 // Clearing sitesDirty happens once the reconnect actually
                 // lands (PhantomVpnService.connect(), right after applying
@@ -827,6 +843,7 @@ private fun MainScreen(
     onOpenPopular: () -> Unit,
     onOpenApps: () -> Unit,
     onRemoveApp: (String) -> Unit,
+    onSetSmartExclude: (Boolean) -> Unit,
     onApplySites: () -> Unit,
     onEditConfig: (SavedConfig) -> Unit,
     onAddConfig: () -> Unit,
@@ -1001,6 +1018,7 @@ private fun MainScreen(
                     onApplySites = onApplySites,
                     onOpenApps = onOpenApps,
                     onRemoveApp = onRemoveApp,
+                    onSetSmartExclude = onSetSmartExclude,
                 )
                 else -> ResourcesPage(
                     resources = resources,

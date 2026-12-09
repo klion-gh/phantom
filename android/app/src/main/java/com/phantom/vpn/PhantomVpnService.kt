@@ -269,6 +269,15 @@ class PhantomVpnService : VpnService() {
                 // attribute this VPN to that network) - best-effort, connect() still
                 // works without it if there's genuinely no active network to report yet.
                 underlyingNetwork?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
+                // "Приложения мимо VPN": left out of the interface altogether,
+                // so they use the network as if there were no VPN - which is
+                // what peer-to-peer apps (remote desktops, game streaming)
+                // need to connect at all.
+                for (pkg in RoutingStore.disallowedApps()) {
+                    if (pkg == packageName) continue
+                    runCatching { builder.addDisallowedApplication(pkg) }
+                        .onFailure { FileLog.i("addDisallowedApplication $pkg: ${it.message}") }
+                }
                 val pfd = builder.establish()
 
                 if (pfd == null) {

@@ -24,6 +24,9 @@ const (
 	// "unblock these specific services, leave the rest of my traffic alone"
 	// mode - local services, banking, games and anything latency-sensitive
 	// keep their normal path.
+	//
+	// With SetSmartExclude it is the other way round: everything rides the
+	// tunnel except the listed sites and apps ("Всё, кроме исключений").
 	ModeSmart Mode = "smart"
 )
 
@@ -40,6 +43,11 @@ type Engine struct {
 	// these: listed sites should be a small share, and anything counted
 	// under emptyList means smart mode was tunnelling everything.
 	whyListed, whyDNS, whyEmptyList, whyAllMode, whyBadTarget, whyDirect, whyApp, whyDomestic atomic.Int64
+	whyExcluded, whyExcludedApp                                                               atomic.Int64
+
+	// Smart mode's list is what stays out of the tunnel, not what goes in -
+	// see SetSmartExclude.
+	exclude atomic.Bool
 	// Split DNS: queries for listed names (tunnel) vs everything else (direct).
 	dnsListed, dnsUnlisted atomic.Int64
 	sites                  atomic.Int64
@@ -138,11 +146,43 @@ func (e *Engine) SetApps(count int, owner OwnerFunc) {
 	}
 }
 
+// SetSmartExclude picks what smart mode's list means: false (the default) -
+// only the listed sites and apps ride the tunnel; true - everything does
+// except them. The platform hands the engine the list for the chosen meaning.
+func (e *Engine) SetSmartExclude(on bool) {
+	if e.exclude.Swap(on) != on {
+		diag.Event(diag.CatRoute, "smartExclude", "on", on, "mode", e.Mode())
+	}
+}
+
+// SmartExclude reports what SetSmartExclude last set.
+func (e *Engine) SmartExclude() bool { return e.exclude.Load() }
+
+// excluding reports whether the list is what stays out of the tunnel now.
+func (e *Engine) excluding() bool { return e.exclude.Load() && e.Mode() == ModeSmart }
+
+// BypassApp decides a flow ShouldTunnel sent into the tunnel: true when it
+// belongs to an app listed under "Приложения мимо VPN", which sends it direct
+// after all. Only in smart mode excluding.
+func (e *Engine) BypassApp(network, source, target string) bool {
+	if e.apps.Load() == 0 || !e.excluding() {
+		return false
+	}
+	e.mu.RLock()
+	owner := e.ownerFn
+	e.mu.RUnlock()
+	if owner == nil || !owner(network, source, target) {
+		return false
+	}
+	e.whyExcludedApp.Add(1)
+	return true
+}
+
 // TunnelApp decides a flow ShouldTunnel sent direct: true when it belongs to
 // a listed app, which sends it through the tunnel after all. Only in smart
-// mode - everything is tunnelled otherwise anyway.
+// mode, and not excluding - everything is tunnelled otherwise anyway.
 func (e *Engine) TunnelApp(network, source, target string) bool {
-	if e.apps.Load() == 0 || e.Mode() != ModeSmart {
+	if e.apps.Load() == 0 || e.Mode() != ModeSmart || e.exclude.Load() {
 		return false
 	}
 	e.mu.RLock()
@@ -171,6 +211,9 @@ func (e *Engine) DiagFields() []any {
 		"whyDirect", e.whyDirect.Swap(0),
 		"whyApp", e.whyApp.Swap(0),
 		"whyDomestic", e.whyDomestic.Swap(0),
+		"whyExcluded", e.whyExcluded.Swap(0),
+		"whyExcludedApp", e.whyExcludedApp.Swap(0),
+		"smartExclude", e.exclude.Load(),
 		"domestic", e.DomesticBypass(),
 		"domesticIPs", e.domestic.count(),
 		"adBlock", e.adBlock.Load(),
@@ -197,7 +240,7 @@ func (e *Engine) DiagFields() []any {
 // or a wrong address, and is part of how the blocking works, so it is never
 // asked. true is tunnel only, with no fallback.
 func (e *Engine) TunnelDNSQuery(qname string) bool {
-	if e.Mode() != ModeSmart || e.domains.Empty() {
+	if e.Mode() != ModeSmart || e.domains.Empty() || e.exclude.Load() {
 		return true
 	}
 	if e.domains.MatchesName(qname) {
@@ -280,11 +323,12 @@ func (e *Engine) ShouldTunnel(network, target string) bool {
 	e.mu.RUnlock()
 
 	host, port, err := net.SplitHostPort(target)
+	excluding := mode == ModeSmart && e.exclude.Load()
 
 	// Where everything else rides the tunnel, Russian sites still go direct
 	// (domestic.go) - unless the user listed them, which says "through the
-	// VPN" whatever the mode.
-	if mode != ModeSmart || e.domains.Empty() && e.apps.Load() == 0 {
+	// VPN" whatever the mode. (Excluding, a listed site goes direct anyway.)
+	if mode != ModeSmart || excluding || e.domains.Empty() && e.apps.Load() == 0 {
 		if err == nil && port != "53" && e.bypassDomestic(host) && !e.domains.Match(host) {
 			e.whyDomestic.Add(1)
 			return false
@@ -292,6 +336,16 @@ func (e *Engine) ShouldTunnel(network, target string) bool {
 	}
 
 	if mode != ModeSmart {
+		e.whyAllMode.Add(1)
+		return true
+	}
+	if excluding {
+		// Everything but the listed sites; DNS and unparseable targets
+		// ride the tunnel as in the other mode.
+		if err == nil && port != "53" && e.domains.Match(host) {
+			e.whyExcluded.Add(1)
+			return false
+		}
 		e.whyAllMode.Add(1)
 		return true
 	}

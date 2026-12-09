@@ -17,6 +17,36 @@ import (
 
 const smartAppsFileName = "smart_vpn_apps"
 
+// "Приложения мимо VPN" - the list for Умный VPN's "Всё, кроме исключений"
+// (see smartExcludeFileName): programs that never ride the tunnel. Their UDP
+// gets a cone (internal/netstack/bypass.go), which is what lets remote
+// desktops and game streaming connect peer to peer.
+const smartExcludeAppsFileName = "smart_vpn_apps_exclude"
+
+// defaultExcludeApps is the list before the user has touched it: Parsec,
+// which can't connect through a VPN (its peer-to-peer UDP needs the cone).
+var defaultExcludeApps = []SmartApp{{Name: "parsecd", Path: "parsecd.exe"}}
+
+func loadExcludeApps() []SmartApp {
+	raw := readSettingFile(smartExcludeAppsFileName)
+	if raw == "" {
+		return append([]SmartApp(nil), defaultExcludeApps...)
+	}
+	out := []SmartApp{}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []SmartApp{}
+	}
+	return out
+}
+
+func saveExcludeApps(apps []SmartApp) {
+	data, err := json.Marshal(apps)
+	if err != nil {
+		return
+	}
+	writeSettingFile(smartExcludeAppsFileName, string(data))
+}
+
 // SmartApp is one listed program. Matched by its exe's file name, not the
 // whole path: apps such as Discord install every update into a new
 // versioned folder, and a full-path match would silently stop working after
@@ -82,7 +112,11 @@ func (a *App) SetSmartApps(appsJSON string) {
 	if apps == nil {
 		apps = []SmartApp{}
 	}
-	saveSmartApps(apps)
+	if loadSmartExclude() {
+		saveExcludeApps(apps)
+	} else {
+		saveSmartApps(apps)
+	}
 	applyAppsPlatform(apps)
 	a.resetMisroutedFlows()
 }

@@ -585,16 +585,37 @@ func (a *App) GetRoutingState() string {
 		AutoConfigs   []string   `json:"autoConfigs"`
 		Apps          []SmartApp `json:"apps"`
 		AppsSupported bool       `json:"appsSupported"`
+		// Exclude: the lists are what stays out of the tunnel ("Всё, кроме
+		// исключений"); Sites and Apps are then that meaning's lists.
+		Exclude          bool `json:"exclude"`
+		ExcludeSupported bool `json:"excludeSupported"`
 	}{
-		SmartEnabled:  loadSmartEnabled(),
-		Sites:         loadSmartSites(),
-		SmartConfigs:  loadSmartConfigs(),
-		AutoEnabled:   loadAutoEnabled(),
-		AutoConfigs:   loadAutoConfigs(),
-		Apps:          loadSmartApps(),
-		AppsSupported: appsSupported,
+		SmartEnabled:     loadSmartEnabled(),
+		Sites:            activeSites(),
+		SmartConfigs:     loadSmartConfigs(),
+		AutoEnabled:      loadAutoEnabled(),
+		AutoConfigs:      loadAutoConfigs(),
+		Apps:             activeApps(),
+		AppsSupported:    appsSupported,
+		Exclude:          loadSmartExclude(),
+		ExcludeSupported: smartExcludeSupported,
 	})
 	return string(data)
+}
+
+// SetSmartExclude picks what Умный VPN's lists mean - see
+// smartExcludeFileName. Takes effect at once; direct connections the new
+// meaning tunnels are closed so they reopen through it.
+func (a *App) SetSmartExclude(on bool) {
+	saveSmartExclude(on)
+	seeded := applyRoutingToEngine()
+	go func() {
+		select {
+		case <-seeded:
+		case <-time.After(seedWaitLimit):
+		}
+		a.resetMisroutedFlows()
+	}()
 }
 
 // SetSmartEnabled turns smart routing on or off.

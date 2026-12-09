@@ -74,6 +74,7 @@ fun RoutingPage(
     onApplySites: () -> Unit,
     onOpenApps: () -> Unit,
     onRemoveApp: (String) -> Unit,
+    onSetSmartExclude: (Boolean) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
 
@@ -115,6 +116,7 @@ fun RoutingPage(
             item {
                 InactiveOverlay(inactive) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        SmartModeSection(exclude = RoutingStore.smartExclude, onSet = onSetSmartExclude)
                         PopularResourcesButton(onClick = onOpenPopular)
                         SitesSection(
                             connected = connected,
@@ -123,7 +125,10 @@ fun RoutingPage(
                             onRemoveResource = onRemoveResource,
                             onApplySites = onApplySites,
                         )
-                        if (AppRouting.supported) {
+                        // Excluding works on any Android (the app is left out
+                        // of the VPN interface); routing a listed app into the
+                        // tunnel needs the connection owner lookup (10+).
+                        if (AppRouting.supported || RoutingStore.smartExclude) {
                             AppsSection(onOpenApps = onOpenApps, onRemoveApp = onRemoveApp)
                         }
                         ConfigPickerSection(
@@ -198,6 +203,7 @@ private fun SmartVpnHeaderTile(
                         when {
                             overridden -> I18n.t("auto_overrides_smart")
                             blockedByConfig -> I18n.t("smart_vpn_blocked_by_config")
+                            RoutingStore.smartExclude -> I18n.t("smart_vpn_hint_except")
                             else -> I18n.t("smart_vpn_hint")
                         },
                         color = TextSecondary,
@@ -224,6 +230,38 @@ private fun SmartVpnHeaderTile(
                     enabled = !inactive,
                 )
             }
+        }
+    }
+}
+
+/**
+ * What the lists below mean: "Только выбранное" - only they go through the
+ * VPN; "Всё, кроме исключений" - everything does but them. Each has its own
+ * lists (RoutingStore.smartExclude).
+ */
+@Composable
+private fun SmartModeSection(exclude: Boolean, onSet: (Boolean) -> Unit) {
+    SectionTile {
+        Text(
+            I18n.t("smart_mode"),
+            color = TextPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            FingerprintTile(
+                label = I18n.t("smart_mode_only"),
+                selected = !exclude,
+                modifier = Modifier.weight(1f),
+                onClick = { onSet(false) },
+            )
+            FingerprintTile(
+                label = I18n.t("smart_mode_except"),
+                selected = exclude,
+                modifier = Modifier.weight(1f),
+                onClick = { onSet(true) },
+            )
         }
     }
 }
@@ -268,7 +306,7 @@ private fun SitesSection(
 
     SectionTile {
         Text(
-            I18n.t("smart_vpn_sites"),
+            I18n.t(if (RoutingStore.smartExclude) "smart_vpn_sites_except" else "smart_vpn_sites"),
             color = TextPrimary,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
@@ -629,14 +667,14 @@ private fun AppsSection(onOpenApps: () -> Unit, onRemoveApp: (String) -> Unit) {
     val context = LocalContext.current
     SectionTile {
         Text(
-            I18n.t("smart_vpn_apps"),
+            I18n.t(if (RoutingStore.smartExclude) "smart_vpn_apps_except" else "smart_vpn_apps"),
             color = TextPrimary,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            I18n.t("smart_vpn_apps_hint"),
+            I18n.t(if (RoutingStore.smartExclude) "smart_vpn_apps_except_hint" else "smart_vpn_apps_hint"),
             color = TextSecondary,
             fontSize = 13.sp,
             lineHeight = 18.sp,

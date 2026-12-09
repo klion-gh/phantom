@@ -89,7 +89,7 @@ fun FingerprintPicker(yaml: String, onYamlChange: (String) -> Unit) {
 // The language tile (LangTile) in a compact size, so four fit across the
 // dialog - same fill, radius and animated selected border.
 @Composable
-private fun FingerprintTile(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun FingerprintTile(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val borderWidth by animateDpAsState(if (selected) 2.dp else 1.dp, tween(200), label = "fpBorderWidth")
     val borderColor by animateColorAsState(if (selected) Primary else SurfaceOutline, tween(200), label = "fpBorderColor")
     Tile(

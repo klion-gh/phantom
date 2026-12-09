@@ -8,7 +8,7 @@ import './style.css';
 // install ever shows, so the app's own footprint grows by the whole set
 // (~2.4MB) once, not per flag shown.
 import 'flag-icons/css/flag-icons.min.css';
-import { Connect, Disconnect, Status, ReadLog, ListConfigs, AddConfig, UpdateConfig, DeleteConfig, SetConfigGeo, SetConfigPlace, ClearConfigCountry, Ping, ListResources, AddResource, DeleteResource, ApplyUpdate, GetLanguage, SetLanguage, Version, LookupCountry, GetAppearance, SetAppearance, GetBetaUpdates, SetBetaUpdates, ReadFullLog, GetRoutingState, SetSmartEnabled, SetSmartSites, SetSmartConfigs, SetAutoEnabled, SetAutoConfigs, SetSmartApps, ListRunningApps, PickAppExe, GetAdBlock, SetAdBlock, GetDomesticBypass, SetDomesticBypass, GetSplitEntry, SetSplitEntry, GetRelays, SetRelayEnabled, SelectRelay, AddRelay, UpdateRelay, DeleteRelay, SetRelayGeo, PingRelay, GetKeepAlive, SetKeepAlive, ReconnectActive, RoutingHealth, PopularResources, GetBrowserBridge, SetBrowserBridgeEnabled, RevokeBrowserClients, AnswerBrowserPairing, ProvisionServer, CancelProvision, ForgetServerKey } from '../wailsjs/go/main/App';
+import { Connect, Disconnect, Status, ReadLog, ListConfigs, AddConfig, UpdateConfig, DeleteConfig, SetConfigGeo, SetConfigPlace, ClearConfigCountry, Ping, ListResources, AddResource, DeleteResource, ApplyUpdate, GetLanguage, SetLanguage, Version, LookupCountry, GetAppearance, SetAppearance, GetBetaUpdates, SetBetaUpdates, ReadFullLog, GetRoutingState, SetSmartEnabled, SetSmartSites, SetSmartConfigs, SetAutoEnabled, SetAutoConfigs, SetSmartApps, SetSmartExclude, ListRunningApps, PickAppExe, GetAdBlock, SetAdBlock, GetDomesticBypass, SetDomesticBypass, GetSplitEntry, SetSplitEntry, GetRelays, SetRelayEnabled, SelectRelay, AddRelay, UpdateRelay, DeleteRelay, SetRelayGeo, PingRelay, GetKeepAlive, SetKeepAlive, ReconnectActive, RoutingHealth, PopularResources, GetBrowserBridge, SetBrowserBridgeEnabled, RevokeBrowserClients, AnswerBrowserPairing, ProvisionServer, CancelProvision, ForgetServerKey } from '../wailsjs/go/main/App';
 import { t, getLang, setLang, applyStaticTranslations } from './i18n.js';
 import { BACKGROUNDS, initBackground, initMiniBackground } from './background.js';
 import { PALETTES } from './palettes.js';
@@ -1269,6 +1269,7 @@ let routingState = {
   smartEnabled: false, sites: [],
   smartConfigs: [], autoEnabled: false, autoConfigs: [],
   apps: [], appsSupported: false,
+  exclude: false, excludeSupported: false,
 };
 let popularCatalogue = [];
 // True once the routed-sites list has been edited since the last apply - an
@@ -1316,6 +1317,8 @@ async function reloadRoutingState() {
       autoConfigs: Array.isArray(parsed.autoConfigs) ? parsed.autoConfigs : [],
       apps: Array.isArray(parsed.apps) ? parsed.apps : [],
       appsSupported: !!parsed.appsSupported,
+      exclude: !!parsed.exclude,
+      excludeSupported: !!parsed.excludeSupported,
     };
   } catch (e) {
     console.error(e);
@@ -1372,7 +1375,7 @@ function refreshModeAvailability() {
     ? t('auto_overrides_smart')
     : blockedByManualConfig()
       ? t('smart_vpn_blocked_by_config')
-      : t('smart_vpn_hint');
+      : t(routingState.exclude ? 'smart_vpn_hint_except' : 'smart_vpn_hint');
 
   // Only "Выбирать лучшую" dims these - it genuinely overrides this whole
   // section. With Умный VPN merely switched off (or a config connected by
@@ -1419,10 +1422,45 @@ function renderRouting() {
   document.getElementById('auto-toggle').classList.toggle('active', routingState.autoEnabled);
   renderRelay();
 
+  renderSmartMode();
   renderSiteList();
   renderSitesApplyRow();
   renderAppList();
   renderRoutingConfigs();
+}
+
+// --- What Умный VPN's lists mean --------------------------------------------
+// "Только выбранное" - only the listed sites and apps go through the VPN;
+// "Всё, кроме исключений" - everything does but them. Each has its own lists
+// (desktop/routing.go), so the titles below follow the choice.
+
+function setI18n(el, key) {
+  if (!el) return;
+  el.setAttribute('data-i18n', key);
+  el.textContent = t(key);
+}
+
+function renderSmartMode() {
+  const tile = document.getElementById('smart-mode-tile');
+  tile.classList.toggle('hidden', !routingState.excludeSupported);
+  for (const btn of tile.querySelectorAll('.smart-mode-btn')) {
+    btn.classList.toggle('active', (btn.dataset.exclude === '1') === routingState.exclude);
+  }
+  const ex = routingState.exclude;
+  setI18n(document.getElementById('sites-title'), ex ? 'smart_vpn_sites_except' : 'smart_vpn_sites');
+  setI18n(document.getElementById('apps-title'), ex ? 'smart_vpn_apps_except' : 'smart_vpn_apps');
+  setI18n(document.getElementById('apps-hint'), ex ? 'smart_vpn_apps_except_hint' : 'smart_vpn_apps_hint');
+}
+
+for (const btn of document.querySelectorAll('.smart-mode-btn')) {
+  btn.addEventListener('click', async () => {
+    const exclude = btn.dataset.exclude === '1';
+    if (exclude === routingState.exclude) return;
+    await SetSmartExclude(exclude);
+    sitesDirty = false;
+    diag(Cat.UI, 'smartExclude', { on: exclude });
+    await reloadRoutingState();
+  });
 }
 
 // --- "Приложения под обход" ------------------------------------------------

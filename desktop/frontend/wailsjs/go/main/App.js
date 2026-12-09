@@ -214,6 +214,10 @@ export function SetSmartApps(arg1) {
   return window['go']['main']['App']['SetSmartApps'](arg1);
 }
 
+export function SetSmartExclude(arg1) {
+  return window['go']['main']['App']['SetSmartExclude'](arg1);
+}
+
 export function SetSmartConfigs(arg1) {
   return window['go']['main']['App']['SetSmartConfigs'](arg1);
 }

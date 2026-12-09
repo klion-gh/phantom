@@ -31,6 +31,17 @@ func (t *Tunnel) SetAppRouting(count int, owner AppOwner) {
 	})
 }
 
+// SetSmartExclude picks what Умный VPN's list means: true - everything rides
+// the tunnel except the listed sites ("Всё, кроме исключений"), false - only
+// they do. The app passes the matching list to SetSmartRouting. Apps the user
+// excluded never reach the tunnel at all (VpnService.Builder's
+// addDisallowedApplication), so this side only sees sites.
+func (t *Tunnel) SetSmartExclude(on bool) {
+	if t.engine != nil {
+		t.engine.SetSmartExclude(on)
+	}
+}
+
 // SetDomesticBypass turns "Российские сайты мимо VPN" on or off for this
 // tunnel - see internal/routing/domestic.go. Live: the next flow sees it.
 func (t *Tunnel) SetDomesticBypass(on bool) {

@@ -145,6 +145,15 @@
                 </div>
 
                 <div id="smart-details" class="routing-block">
+                  <!-- What the lists below mean: only these through the VPN,
+                       or everything but these (desktop/routing.go). -->
+                  <div id="smart-mode-tile" class="routing-tile hidden">
+                    <div class="routing-tile-title" data-i18n="smart_mode">Через VPN идёт</div>
+                    <div class="fingerprint-options">
+                      <button class="lang-tile fingerprint-tile smart-mode-btn" data-exclude="0" data-i18n="smart_mode_only">Только выбранное</button>
+                      <button class="lang-tile fingerprint-tile smart-mode-btn" data-exclude="1" data-i18n="smart_mode_except">Всё, кроме исключений</button>
+                    </div>
+                  </div>
                   <!-- Its own tile above the list, the same as the Android
                        client's: picking from the catalogue is how most people
                        will fill the list in, typing a domain is the fallback. -->
@@ -154,7 +163,7 @@
                   </button>
 
                   <div class="routing-tile">
-                    <div class="routing-tile-title" data-i18n="smart_vpn_sites">Ресурсы под обход:</div>
+                    <div id="sites-title" class="routing-tile-title" data-i18n="smart_vpn_sites">Ресурсы под обход:</div>
                     <div class="site-add-row">
                       <input id="site-input" class="text-input site-input" type="text" data-i18n-placeholder="smart_vpn_site_ph" placeholder="например, youtube.com" />
                       <button id="btn-add-site" class="icon-btn">&#43;</button>
@@ -177,8 +186,8 @@
                        goes through the tunnel, whatever site it is to. Picked
                        from what's running or by path (desktop/apps.go). -->
                   <div id="apps-tile" class="routing-tile hidden">
-                    <div class="routing-tile-title" data-i18n="smart_vpn_apps">Приложения под обход</div>
-                    <div class="routing-tile-hint" data-i18n="smart_vpn_apps_hint">Всё, что откроют эти программы, пойдёт через VPN.</div>
+                    <div id="apps-title" class="routing-tile-title" data-i18n="smart_vpn_apps">Приложения под обход</div>
+                    <div id="apps-hint" class="routing-tile-hint" data-i18n="smart_vpn_apps_hint">Всё, что откроют эти программы, пойдёт через VPN.</div>
                     <div id="app-list" class="site-list"></div>
                     <div class="apps-add-row">
                       <button id="btn-apps-running" class="routing-inline-btn lang-tile apps-add-btn" data-i18n="apps_from_running">Из запущенных</button>

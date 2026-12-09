@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"log"
+	"net"
 
 	"phantom/internal/netstack"
 	"phantom/internal/routing"
@@ -22,6 +23,10 @@ const adBlockSupported = true
 // applyDomesticBypassPlatform turns "Российские сайты мимо VPN" on or off in
 // the engine the tunnel consults (internal/routing/domestic.go).
 func applyDomesticBypassPlatform(on bool) { engine.SetDomesticBypass(on) }
+
+func applySmartExcludePlatform(on bool) { engine.SetSmartExclude(on) }
+
+const smartExcludeSupported = true
 
 const domesticBypassSupported = true
 
@@ -73,6 +78,12 @@ func installRouting(inner *netstack.Tunnel, physicalIfIndex uint32, haveIfIndex 
 	// "Приложения под обход": a flow the site rules sent direct still goes
 	// through the tunnel when a listed program opened it (apps_windows.go).
 	inner.SetAppRouter(engine.TunnelApp)
+	// "Приложения мимо VPN": a flow the rules tunnel goes direct when a listed
+	// program opened it, its UDP through a cone bound to the physical
+	// interface (internal/netstack/bypass.go).
+	inner.SetAppBypass(engine.BypassApp, func() (net.PacketConn, error) {
+		return listenDirectUDP4(physicalIfIndex)
+	})
 	inner.SetDNSObserver(func(stream io.ReadWriteCloser) io.ReadWriteCloser {
 		return engine.SniffDNS(stream)
 	})

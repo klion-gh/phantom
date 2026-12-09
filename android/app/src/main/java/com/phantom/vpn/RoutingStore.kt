@@ -39,6 +39,10 @@ object RoutingStore {
     private const val AD_BLOCK_KEY = "youtube_adblock"
     private const val DOMESTIC_BYPASS_KEY = "domestic_bypass"
     private const val SPLIT_ENTRY_KEY = "split_entry_exit"
+    // "Всё, кроме исключений" and its own lists - see [smartExclude].
+    private const val SMART_EXCLUDE_KEY = "smart_vpn_exclude"
+    private const val EXCLUDE_SITES_KEY = "smart_vpn_sites_exclude"
+    private const val EXCLUDE_APPS_KEY = "smart_vpn_apps_exclude"
 
     /** A starting point, not a recommendation - trivially editable, and only
      *  ever used to seed the very first run so the list isn't an empty box
@@ -53,8 +57,20 @@ object RoutingStore {
     var smartEnabled by mutableStateOf(false)
         private set
 
-    var sites by mutableStateOf<List<RoutedSite>>(emptyList())
+    /**
+     * What the lists mean: false (the default) - only the listed sites and
+     * apps go through the VPN ("Только выбранное"); true - everything does
+     * except them ("Всё, кроме исключений"). Each meaning keeps its own
+     * lists, so switching back and forth loses nothing; [sites] and [apps]
+     * are the lists of the meaning chosen now.
+     */
+    var smartExclude by mutableStateOf(false)
         private set
+
+    private var includeSites by mutableStateOf<List<RoutedSite>>(emptyList())
+    private var excludeSites by mutableStateOf<List<RoutedSite>>(emptyList())
+
+    val sites: List<RoutedSite> get() = if (smartExclude) excludeSites else includeSites
 
     /** Configs the user picked for smart mode to choose between. */
     var smartConfigIds by mutableStateOf<Set<String>>(emptySet())
@@ -71,8 +87,18 @@ object RoutingStore {
 
     /** "Приложения под обход": package names whose every connection goes
      *  through the tunnel in smart mode - see [AppRouting]. */
-    var apps by mutableStateOf<Set<String>>(emptySet())
-        private set
+    private var includeApps by mutableStateOf<Set<String>>(emptySet())
+
+    /** "Приложения мимо VPN" (with [smartExclude]): left out of the VPN
+     *  altogether - see PhantomVpnService's addDisallowedApplication. */
+    private var excludeApps by mutableStateOf<Set<String>>(emptySet())
+
+    val apps: Set<String> get() = if (smartExclude) excludeApps else includeApps
+
+    /** Packages to leave out of the VPN interface: the exclusion list while
+     *  Умный VPN excludes and drives the tunnel, nothing otherwise. */
+    fun disallowedApps(): Set<String> =
+        if (smartEnabled && !autoEnabled && smartExclude) excludeApps else emptySet()
 
     /** "Блокировать рекламу YouTube" - internal/routing/adblock.go. */
     var adBlock by mutableStateOf(false)
@@ -116,19 +142,23 @@ object RoutingStore {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         smartEnabled = p.getBoolean(SMART_ENABLED_KEY, false)
         autoEnabled = p.getBoolean(AUTO_ENABLED_KEY, false)
-        sites = decodeList(p.getString(SITES_KEY, null))
+        smartExclude = false // the include list is loaded and upgraded first
+        includeSites = decodeList(p.getString(SITES_KEY, null))
             ?.map { RoutedSite(it) }
             ?: defaultSites.map { RoutedSite(it) }.also { saveSites(context, it) }
         // Catalogue services already on the list get the domains they gained
         // since (Discord's discord.media and address ranges, for one) - once,
         // saved back.
-        val upgraded = runCatching { mobile.Mobile.upgradeSites(sites.joinToString("\n") { it.pattern }) }.getOrNull()
+        val upgraded = runCatching { mobile.Mobile.upgradeSites(includeSites.joinToString("\n") { it.pattern }) }.getOrNull()
         if (!upgraded.isNullOrEmpty()) {
             saveSites(context, upgraded.split("\n").filter { it.isNotBlank() }.map { RoutedSite(it) })
         }
+        excludeSites = decodeList(p.getString(EXCLUDE_SITES_KEY, null))?.map { RoutedSite(it) } ?: emptyList()
+        excludeApps = decodeList(p.getString(EXCLUDE_APPS_KEY, null))?.toSet() ?: emptySet()
+        smartExclude = p.getBoolean(SMART_EXCLUDE_KEY, false)
         smartConfigIds = decodeList(p.getString(SMART_CONFIG_IDS_KEY, null))?.toSet() ?: emptySet()
         autoConfigIds = decodeList(p.getString(AUTO_CONFIG_IDS_KEY, null))?.toSet() ?: emptySet()
-        apps = decodeList(p.getString(APPS_KEY, null))?.toSet() ?: emptySet()
+        includeApps = decodeList(p.getString(APPS_KEY, null))?.toSet() ?: emptySet()
         adBlock = p.getBoolean(AD_BLOCK_KEY, false)
         domesticBypass = p.getBoolean(DOMESTIC_BYPASS_KEY, true)
         splitEntry = p.getBoolean(SPLIT_ENTRY_KEY, true)
@@ -136,8 +166,18 @@ object RoutingStore {
 
     fun toggleApp(context: Context, packageName: String) {
         val next = apps.toMutableSet().apply { if (!add(packageName)) remove(packageName) }
-        apps = next
-        prefs(context).edit().putString(APPS_KEY, encodeList(next)).apply()
+        if (smartExclude) {
+            excludeApps = next
+            prefs(context).edit().putString(EXCLUDE_APPS_KEY, encodeList(next)).apply()
+        } else {
+            includeApps = next
+            prefs(context).edit().putString(APPS_KEY, encodeList(next)).apply()
+        }
+    }
+
+    fun setSmartExclude(context: Context, value: Boolean) {
+        smartExclude = value
+        prefs(context).edit().putBoolean(SMART_EXCLUDE_KEY, value).apply()
     }
 
     fun setAdBlock(context: Context, value: Boolean) {
@@ -234,8 +274,13 @@ object RoutingStore {
     fun sitesPayload(): String = sites.joinToString("\n") { it.pattern }
 
     private fun saveSites(context: Context, value: List<RoutedSite>) {
-        sites = value
-        prefs(context).edit().putString(SITES_KEY, encodeList(value.map { it.pattern })).apply()
+        if (smartExclude) {
+            excludeSites = value
+            prefs(context).edit().putString(EXCLUDE_SITES_KEY, encodeList(value.map { it.pattern })).apply()
+        } else {
+            includeSites = value
+            prefs(context).edit().putString(SITES_KEY, encodeList(value.map { it.pattern })).apply()
+        }
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

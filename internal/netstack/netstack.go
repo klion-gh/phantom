@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -103,9 +104,15 @@ type Tunnel struct {
 	router    RouterFunc
 	appRouter AppRouterFunc
 	direct    DirectDialer
-	dnsWrap   func(io.ReadWriteCloser) io.ReadWriteCloser
-	fakeDNS   string
-	realDNS   string
+
+	// "Приложения мимо VPN" - see bypass.go.
+	appBypass  AppBypassFunc
+	coneListen ConeListener
+	coneMu     sync.Mutex
+	cones      map[netip.AddrPort]*coneSock
+	dnsWrap    func(io.ReadWriteCloser) io.ReadWriteCloser
+	fakeDNS    string
+	realDNS    string
 
 	refreshSession     func() (*tunnel.Session, error)
 	lastRefreshAttempt time.Time
@@ -139,6 +146,9 @@ type directFlow struct {
 	source  string
 	target  string
 	once    sync.Once
+	// bypassed: a "Приложения мимо VPN" flow, direct whatever the router
+	// says - never one a routing change has made wrong.
+	bypassed bool
 }
 
 func (f *directFlow) Close() error {
@@ -150,8 +160,8 @@ func (f *directFlow) Close() error {
 	return f.ReadWriteCloser.Close()
 }
 
-func (t *Tunnel) trackDirect(network, source, target string, conn io.ReadWriteCloser) io.ReadWriteCloser {
-	f := &directFlow{ReadWriteCloser: conn, t: t, network: network, source: source, target: target}
+func (t *Tunnel) trackDirect(network, source, target string, conn io.ReadWriteCloser, bypassed bool) io.ReadWriteCloser {
+	f := &directFlow{ReadWriteCloser: conn, t: t, network: network, source: source, target: target, bypassed: bypassed}
 	t.directMu.Lock()
 	if t.directFlows == nil {
 		t.directFlows = map[*directFlow]struct{}{}
@@ -187,6 +197,9 @@ func (t *Tunnel) ResetMisroutedFlows() int {
 
 	reset := 0
 	for _, f := range flows {
+		if f.bypassed {
+			continue
+		}
 		if router == nil || router(f.network, f.target) == RouteTunnel ||
 			(appRouter != nil && f.source != "" && appRouter(f.network, f.source, f.target)) {
 			f.Close()
@@ -489,12 +502,26 @@ func (t *Tunnel) openRemote(network, source, target string) io.ReadWriteCloser {
 			goDirect = false
 		}
 	}
+	// "Приложения мимо VPN": a flow the router tunnels goes direct after all
+	// when a listed app opened it - and its UDP gets a cone (bypass.go).
+	bypassed := false
+	if !goDirect && direct != nil && decision == RouteTunnel && !dns && source != "" {
+		if bypass, listen := t.currentAppBypass(); bypass != nil && bypass(network, source, target) {
+			goDirect, bypassed = true, true
+			if network == "udp" && listen != nil {
+				if f, ok := t.openCone(source, target, listen); ok {
+					t.countFlow(network, false)
+					return t.meterFlow(network, target, false, false, t.trackDirect(network, source, target, f, true))
+				}
+			}
+		}
+	}
 	if goDirect {
 		conn, err := direct(network, target)
 		if err == nil {
 			t.countFlow(network, false)
 			if !dns {
-				conn = t.trackDirect(network, source, target, conn)
+				conn = t.trackDirect(network, source, target, conn, bypassed)
 			}
 			return t.meterFlow(network, target, false, dns, conn)
 		}
@@ -692,6 +719,7 @@ func (t *Tunnel) Stop() {
 	// connection to the server just to have it torn down.
 	t.refreshSession = nil
 	t.sessionMu.Unlock()
+	t.closeCones()
 	if session != nil {
 		session.Close()
 	}

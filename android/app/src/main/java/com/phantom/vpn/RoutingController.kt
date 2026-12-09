@@ -146,6 +146,18 @@ object RoutingController {
      * A no-op if nothing is connected - there's nothing to reconnect, and the
      * "Применить" prompt that calls this is only ever shown while connected.
      */
+    /**
+     * Puts a change to the app list or to what the lists mean into effect.
+     * Which apps are left out of the VPN is fixed when the interface is built
+     * (addDisallowedApplication), so when that set changed the tunnel is
+     * rebuilt; anything else applies live.
+     */
+    fun applyAppChange(context: Context, disallowedBefore: Set<String>) {
+        PhantomVpnService.applyRoutingToActiveTunnel()
+        PhantomVpnService.resetMisroutedFlows()
+        if (RoutingStore.disallowedApps() != disallowedBefore) reconnectActive(context)
+    }
+
     fun reconnectActive(context: Context) {
         val state = VpnStateHolder.state.value
         if (state.status != ConnectionStatus.CONNECTED) return
@@ -215,10 +227,13 @@ object RoutingController {
     fun applyToTunnel(tunnel: mobile.Tunnel?) {
         val t = tunnel ?: return
         val smartActive = RoutingStore.smartEnabled && !RoutingStore.autoEnabled
+        t.setSmartExclude(RoutingStore.smartExclude)
         t.setSmartRouting(smartActive, RoutingStore.sitesPayload())
         val ctx = appContext
         val apps = RoutingStore.apps
-        if (AppRouting.supported && ctx != null && apps.isNotEmpty()) {
+        // Excluded apps are left out of the VPN interface itself (see
+        // RoutingStore.disallowedApps) - nothing for the tunnel to decide.
+        if (!RoutingStore.smartExclude && AppRouting.supported && ctx != null && apps.isNotEmpty()) {
             t.setAppRouting(apps.size.toLong(), owner ?: AppRouting.Owner(ctx).also { owner = it })
         } else {
             t.setAppRouting(0, null)

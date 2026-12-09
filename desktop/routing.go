@@ -63,6 +63,44 @@ func saveSmartEnabled(on bool) {
 	saveSetting(smartEnabledFileName, boolToSetting(on), "0", "1", "0")
 }
 
+// What Умный VPN's lists mean: "1" - everything rides the tunnel except the
+// listed sites and apps ("Всё, кроме исключений"); "0", the default - only
+// they do. Each meaning keeps its own lists, so switching back and forth
+// loses nothing (smart_vpn_sites / smart_vpn_apps for "only these",
+// smart_vpn_sites_exclude / smart_vpn_apps_exclude for "all but these").
+const (
+	smartExcludeFileName      = "smart_vpn_exclude"
+	smartExcludeSitesFileName = "smart_vpn_sites_exclude"
+)
+
+func loadSmartExclude() bool {
+	return smartExcludeSupported && loadSetting(smartExcludeFileName, "0", "1", "0") == "1"
+}
+
+func saveSmartExclude(on bool) {
+	saveSetting(smartExcludeFileName, boolToSetting(on), "0", "1", "0")
+}
+
+func loadExcludeSites() []string { return loadStringList(smartExcludeSitesFileName) }
+
+func saveExcludeSites(sites []string) { saveStringList(smartExcludeSitesFileName, sites) }
+
+// activeSites / activeApps are the lists for the meaning chosen now - what
+// the engine is given and the UI edits.
+func activeSites() []string {
+	if loadSmartExclude() {
+		return loadExcludeSites()
+	}
+	return loadSmartSites()
+}
+
+func activeApps() []SmartApp {
+	if loadSmartExclude() {
+		return loadExcludeApps()
+	}
+	return loadSmartApps()
+}
+
 // "Блокировать рекламу YouTube" - see internal/routing/adblock.go.
 const adBlockFileName = "youtube_adblock"
 
@@ -184,10 +222,11 @@ func saveAutoConfigs(ids []string) { saveStringList(autoConfigsFileName, ids) }
 // The returned channel closes once the new list's DNS pre-seeding is done -
 // see applySiteList, which waits on it.
 func applyRoutingToEngine() <-chan struct{} {
-	applyAppsPlatform(loadSmartApps())
+	applySmartExcludePlatform(loadSmartExclude())
+	applyAppsPlatform(activeApps())
 	applyAdBlockPlatform(loadAdBlock())
 	applyDomesticBypassPlatform(loadDomesticBypass())
-	return applyRoutingPlatform(loadSmartSites(), loadSmartEnabled() && !loadAutoEnabled())
+	return applyRoutingPlatform(activeSites(), loadSmartEnabled() && !loadAutoEnabled())
 }
 
 // seedWaitLimit bounds how long applySiteList waits for the new list's
@@ -202,7 +241,11 @@ const seedWaitLimit = 4 * time.Second
 // entries' addresses are known, those connections are closed and the browser
 // reopens them through the tunnel (see netstack.Tunnel.ResetMisroutedFlows).
 func applySiteList(a *App, sites []string) {
-	saveSmartSites(sites)
+	if loadSmartExclude() {
+		saveExcludeSites(sites)
+	} else {
+		saveSmartSites(sites)
+	}
 	seeded := applyRoutingToEngine()
 	go func() {
 		select {
